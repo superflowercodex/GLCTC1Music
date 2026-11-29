@@ -8923,6 +8923,10 @@ const FX={
   make(c){const m=mixer(c),h1=c.createBiquadFilter(),pre=c.createGain(),sh=c.createWaveShaper(),h2=c.createBiquadFilter(),post=c.createGain();h1.type='highpass';h2.type='highpass';sh.oversample='2x';sh.curve=curveTanh(1);
    m.in.connect(h1);h1.connect(pre);pre.connect(sh);sh.connect(h2);h2.connect(post);post.connect(m.wet);const lat=alignDry(c,m,'2x');
    return{in:m.in,out:m.out,lat,set(p){st(c,h1.frequency,p.f);st(c,h2.frequency,p.f);const g=Math.pow(10,p.drv*24/20);st(c,pre.gain,g);st(c,post.gain,1/Math.pow(g,.85));m.mix(p.mix)}}}},
+ clip:{n:'Soft Clipper',cat:'DYNAMICS',p:[['drive','DRIVE',0,12,.5,3,fDb],['ceil','CEILING',-12,0,.1,-1,fDb],['out','OUTPUT',-12,6,.5,0,fDb]],
+  make(c){const i=c.createGain(),sh=c.createWaveShaper(),o=c.createGain();sh.oversample='4x';i.connect(sh);sh.connect(o);let lc=null;   /* FIXED v1: 4x oversampled soft-knee clipper - rounds drum peaks off instead of a compressor squashing the body */
+   const curve=cl=>{const n=4097,a=new Float32Array(n),k=cl*.7,r=cl-k;for(let j=0;j<n;j++){const x=(j/(n-1)*2-1)*2,ax=Math.abs(x),y=ax<=k?ax:k+r*Math.tanh((ax-k)/r);a[j]=x<0?-y:y}return a};
+   return{in:i,out:o,lat:()=>window.GLCTC_LAT?GLCTC_LAT.ws('4x',c.sampleRate):0,set(p){st(c,i.gain,.5*Math.pow(10,p.drive/20));const cl=Math.pow(10,p.ceil/20);if(cl!==lc){sh.curve=curve(cl);lc=cl}st(c,o.gain,Math.pow(10,p.out/20))}}}},
  lim:{n:'Limiter',cat:'DYNAMICS',p:[['ceil','CEILING',-18,0,.1,-1,fDb],['rel','RELEASE',.01,.6,.01,.08,fMs],['gain','INPUT GAIN',0,18,.5,0,fDb]],
   make(c){const i=c.createGain(),a=c.createDynamicsCompressor(),g=c.createGain();a.knee.value=0;a.ratio.value=20;a.attack.value=.001;i.connect(a);a.connect(g);return{in:i,out:g,lat:LATC,set(p){st(c,i.gain,Math.pow(10,p.gain/20));a.threshold.value=p.ceil;a.release.value=p.rel;const full=Math.pow(10,(p.ceil-p.ceil/20)/20);st(c,g.gain,1/Math.pow(1/full,.6))}}}},
  drive:{n:'Overdrive',cat:'DISTORTION',p:[['drv','DRIVE',0,1,.01,.4,fPct],['tone','TONE',500,16000,10,6000,fHz],['mix','MIX',0,1,.01,1,fPct]],
@@ -9392,6 +9396,9 @@ function composerFX(genre,on=true){
     their character: drive, tape, lo-fi, chorus, phaser, flanger, delays, filters, gates, wobble. The drum tops keep their de-mud EQ. */
  try{const JU=!!(window.GLCTC_JUMPUP&&GLCTC_JUMPUP());for(const k in recipe){if(!Array.isArray(recipe[k]))continue;
   recipe[k]=recipe[k].filter(f=>!(f&&(f.type==='comp'||f.type==='width'||(f.type==='peq'&&!JU))))}}catch(e){}
+ /* FIXED v1: modules carry NO composer FX - drive, space, width, dynamics and tone all come from the group buses + the master,
+    the same for every song. (Your own manually added module FX are left alone; the strip low-cuts below are free filters.) */
+ for(const k in recipe){if(Array.isArray(recipe[k]))recipe[k]=[]}
  /* v97 LOW-END SPLIT: the 30LEE hands its bottom octave to SUB-01 so they don't fight - done on the strip's own low-cut
     (no extra nodes, zero CPU). The 808 styles keep a full-range 30LEE; the SUB strip cuts sub-sonic rumble at 26 Hz. */
  try{const nw=!/^(trap|drill|south|westcoast|eastcoast|hiphop|ukhiphop|lofi|reggae|ska|meditation|ambient|phonk|amapiano)$/.test(genre||'');
@@ -9455,25 +9462,27 @@ function composerBuses(genre,on){
  /* SLAM v1: drums were buried after the +5 dB master (kick 3.5 dB under the sub, snare / hats level with the music). Drum bus +2.5 dB,
     music buses -1.5 dB more, sub -2.5 dB; kick, snare crack and hat air lifted on the drum bus, punch + NY parallel comp pushed harder. */
  const SLAM=soft?0:1;if(SLAM)MF.m=Math.min(hard?-1:1,(MF.m||0)-1.5);   /* music never more than +1 dB (techno / tech house had +3-4 dB over their drums) */
- const plan=[
-  {i:0,name:'DRUMS',vol:+(DV*Math.pow(10,(BAL14+SLAM*2.5)/20)).toFixed(3),ids:['bl','mine','lp'],fx:{on:true,lc:28,hc:soft?12000:19500,drv:e808?.03:hard?.12:.06,glue:soft?.3:hard?.55:.45,dly:0,rev:0},
-   ins:soft?[peq(380,-2,1.1,5200,1,.7)]:[peq(KF,+((e808?.5:1.5)+MF.k).toFixed(1),MF.k<-4?.6:MF.k<-1?.8:1.1,5000,dark?1:2.5,.8),peq(400,-2.5,1.2,10500,dark?1.5:4,.7),peq(200,+1.5,1.4,3300,+3,.9),fx('punch',{amt:Math.min(.85,PU+.2),att:hard?.02:.028}),fx('pcomp',{thr:-32,ratio:6,att:.003,rel:.12,mix:Math.min(.45,PM+.12)})]},   /* SLAM v1: hats +2.5 dB air, snare body 200 Hz + crack 3.3 kHz, harder punch, more NY parallel comp */   /* v208: no drum-bus exciter - the master's harmonics stage is the only brightener */
-  {i:1,name:'SUB',ids:['sub'],vol:SLAM?+((e808?.85:g==='electro'?.7:boom?.8:.9)*(boom?.75:.63)).toFixed(3):e808?.85:   /* v214: measured trap songs had ~3 dB less deep sub than trap records - the sub under the 808 comes up */g==='electro'?.7:boom?.8:.9,fx:{on:true,lc:24,hc:boom?220:150,drv:0,glue:.35,dly:0,rev:0},
-   ins:[{type:'util',p:{gain:0,pan:0,mono:1,inv:0}}]},
-  {i:2,name:'BASS',ids:['lee'],fx:{on:true,lc:boom?32:45,hc:soft?5000:12000,drv:e808?0:hard?.1:.04,glue:e808?.3:.45,dly:0,rev:0},
-   ins:[peq(260,-2,1,1100,1.5,.9),comp(-18,3,.01,.15)]},   /* v208: bass harmonics come from the channel drive now, not a second exciter */
-  {i:3,name:'SYNTHS',ids:['s101','go'],fx:{on:true,lc:140,hc:19500,drv:0,glue:.35,dly:0,rev:0},
-   ins:[peq(420,-2,1,3200,dark?.5:1.5,.8),comp(-16,2,.02,.2),{type:'width',p:{w:soft?1.3:1.2,bass:200}}]},
-  {i:4,name:'INSTRUMENTS',ids:['ws','ix'],fx:{on:true,lc:100,hc:19000,drv:0,glue:.3,dly:0,rev:0},
-   ins:[peq(320,-1.5,1,6000,dark?0:1.5,.7),comp(-18,2,.02,.25),{type:'width',p:{w:soft?1.35:1.2,bass:180}}]},
-  {i:5,name:'VOCALS',ids:['vox'],fx:{on:true,lc:170,hc:17500,drv:0,glue:.5,dly:0,rev:0},
-   ins:[peq(300,-2,1,3500,2,.8),comp(-20,3,.005,.15),fx('exciter',{f:5000,drv:.25,mix:.14})]},
+ const plan=[   /* FIXED v1: ONE bus setup for every song - club drums, solid bass, open music. Only the LEVELS still follow the song
+     (the measured balance trims below); no bus has two compressors any more (the strip glue is off where an insert compressor works). */
+  {i:0,name:'DRUMS',vol:+(DV*Math.pow(10,(BAL14+SLAM*2.5)/20)).toFixed(3),ids:['bl','mine','lp'],fx:{on:true,lc:28,hc:19500,drv:.06,glue:0,dly:0,rev:0},
+   ins:[peq(KF,2,1.1,5000,2.5,.8),peq(400,-2.5,1.2,10500,4,.7),peq(200,1.5,1.4,3300,3,.9),fx('punch',{amt:.6,att:.02}),fx('pcomp',{thr:-30,ratio:4,att:.003,rel:.12,mix:.3})]},
+  {i:1,name:'SUB',ids:['sub'],vol:SLAM?+((e808?.85:g==='electro'?.7:boom?.8:.9)*(boom?.75:.63)).toFixed(3):e808?.85:g==='electro'?.7:boom?.8:.9,fx:{on:true,lc:24,hc:160,drv:0,glue:0,dly:0,rev:0},
+   ins:[{type:'util',p:{gain:5,pan:0,mono:1,inv:0}}]},   /* FIXED v1: +5 dB - with the drum clipper the kick sat 9-13 dB over the sub; now ~4 dB (club) */
+  {i:2,name:'BASS',ids:['lee'],fx:{on:true,lc:40,hc:12000,drv:.08,glue:0,dly:0,rev:0},
+   ins:[peq(260,-2,1,1100,1.5,.9),comp(-18,3,.01,.15)]},
+  {i:3,name:'SYNTHS',ids:['s101','go'],fx:{on:true,lc:140,hc:19500,drv:0,glue:0,dly:0,rev:0},
+   ins:[peq(420,-2,1,3200,1.5,.8),comp(-16,2,.02,.2),{type:'width',p:{w:1.2,bass:200}}]},
+  {i:4,name:'INSTRUMENTS',ids:['ws','ix'],fx:{on:true,lc:100,hc:19000,drv:0,glue:0,dly:0,rev:0},
+   ins:[peq(320,-1.5,1,6000,1.5,.7),comp(-18,2,.02,.25),{type:'width',p:{w:1.2,bass:180}}]},
+  {i:5,name:'VOCALS',ids:['vox'],fx:{on:true,lc:170,hc:17500,drv:0,glue:0,dly:0,rev:0},
+   ins:[peq(300,-2,1,3500,2,.8),comp(-20,3,.005,.15),fx('exciter',{f:5000,drv:.2,mix:.12})]},
   {i:6,free:true},{i:7,free:true}];
  {const ut=d=>({type:'util',p:{gain:+d.toFixed(1),pan:0,mono:0,inv:0}});   /* v151 trims (post auto-mix, so nothing chases them) */
-  if(Math.abs(MF.b)>.05){const s=plan[1].ins.find(f=>f.type==='util');if(s)s.p.gain=+MF.b.toFixed(1);else plan[1].ins.push(ut(MF.b));plan[2].ins.push(ut(MF.b))}
+  if(Math.abs(MF.b)>.05){const s=plan[1].ins.find(f=>f.type==='util');if(s)s.p.gain=+(s.p.gain+MF.b).toFixed(1);else plan[1].ins.push(ut(MF.b));plan[2].ins.push(ut(MF.b))}
   {const bu=plan[2].ins.find(f=>f.type==='util');if(bu)bu.p.gain=+Math.max(-24,bu.p.gain-10).toFixed(1);else plan[2].ins.push(ut(-10))}   /* BASS v1: BASS bus -10 dB (on request) - the bass was eating the master headroom */
   if(Math.abs(MF.m)>.05)[3,4,5].forEach(i=>plan[i].ins.push(ut(MF.m)));
-  {const k2=(MF.k2||0)+SLAM*(boom?3:4);if(Math.abs(k2)>.05)plan[0].ins.push(peq(KF,+k2.toFixed(1),.7,120,0,1))}}   /* SLAM v1: kick +3 dB after the punch compressors, where it is not squashed back */   /* kick trim AFTER the punch compressors (an EQ in front of them is partly undone by the compressor) */
+  {const k2=(MF.k2||0)+SLAM*(boom?3:4);if(Math.abs(k2)>.05)plan[0].ins.push(peq(KF,+k2.toFixed(1),.7,120,0,1))}
+  plan[0].ins.push(fx('clip',{drive:3,ceil:-1,out:0}))}   /* FIXED v1: the drums slam HERE - a soft clipper on the drum bus only, so the master never has to squash the whole mix for them */   /* SLAM v1: kick +3 dB after the punch compressors, where it is not squashed back */   /* kick trim AFTER the punch compressors (an EQ in front of them is partly undone by the compressor) */
  const clearIns=i=>{const ch=chainOf('bus:'+i,true),keep=ch.filter(f=>!f._composer);ch.splice(0,ch.length,...keep);persist('bus:'+i);rebuild('bus:'+i)};
  plan.forEach(P=>{if(!mine(P.i))return;
   CB_IDS.forEach(id=>{const k='mod:'+id;if(B.routeOf(k)===P.i)B.setRoute(k,null);if((B.sends(k)[P.i]||0)>0)B.setSend(k,P.i,0)});
@@ -9519,8 +9528,8 @@ const DREAM_TWEAK={
 };
 const DREAM_OUT={hapiout:{trim:1},comp:{thr:-16,ratio:2,att:.03,rel:.2,mk:0}};   /* LIFT v1: bus glue (2:1, 30 ms attack lets transients through) evens the mix so the +5 dB needs less limiting */   /* the chain trims ~1 dB of sub-sonic energy - the print stage gives it back */
 const DREAM_ORDER=['hapiin','pultec','varimu','comp','hg2','atr','hapiout'];   /* v208 CLEANER MASTER: one EQ -> glue -> harmonics -> tape -> print, then the look-ahead limiter. The second EQ and the hall on the whole mix (which washed the kick and bass) are gone - space comes from the genre's reverb returns */
-function masterRecipe(genre){const g=String(genre||''),base=DREAM_BASE[DREAM_FAM[g]||DREAM_FAM[(window.GLCTC_GENRE_PARENT||{})[g]]||'club'],tw=DREAM_TWEAK[g]||{};
- return DREAM_ORDER.map(type=>{const p=Object.assign({},DREAM_OUT[type]||{},base[type]||{},tw[type]||{});if(type==='pultec'){p.la=Math.min(+p.la||0,1.5);p.lb=Math.max(+p.lb||0,p.la+1)}if(type==='hapiout'){p.trim=Math.min(+p.trim||0,-.5)}return{type,p}})}   /* the master lifts the low end instead of cutting it */
+function masterRecipe(genre){const base=DREAM_BASE.club,tw={};   /* FIXED v1: one master chain for every song (was 8 genre families + per-genre tweaks) */
+ return ['hapiin','pultec','comp','atr','hapiout'].map(   /* FIXED v1: vari-mu (fast 6:1) and tube harmonics removed - one gentle 2:1 glue, tape colour, print */type=>{const p=Object.assign({},DREAM_OUT[type]||{},base[type]||{},tw[type]||{});if(type==='pultec'){p.la=Math.min(+p.la||0,1.5);p.lb=Math.max(+p.lb||0,p.la+1)}if(type==='hapiout'){p.trim=Math.min(+p.trim||0,-.5)}return{type,p}})}   /* the master lifts the low end instead of cutting it */
 function composerMaster(genre,on){
  const ch=chainOf('master',true),manual=ch.filter(f=>!f._composer);
  const auto=on?masterRecipe(genre).filter(f=>!manual.some(m=>m.type===f.type&&m.on!==false)).map(f=>({...newFx(f.type),p:{...defP(f.type),...f.p},_composer:true})):[];
@@ -16789,7 +16798,8 @@ const GENRES=['techno','house','deephouse','techhouse','tribalhouse','hardhouse'
 const LS='glctc1.character';
 const CUR={mode:'auto',amt:1,genre:null};
 const save=()=>{try{localStorage.setItem(LS,JSON.stringify({mode:CUR.mode,amt:CUR.amt}))}catch(e){}};
-const preset=()=>CUR.mode==='off'?null:CUR.mode==='auto'?(CUR.genre&&CH[CUR.genre]||null):CH[CUR.mode]||null;
+const FIXCH=Object.assign({},CH.house,{name:'Fixed · Club',glue:[0,1,.01,.1],drive:0,crackle:0,pump:{depth:{},rel:.2}});   /* FIXED v1: one character for every song - house EQ + space, its glue compressor, saturation, sidechain pump and crackle are off */
+const preset=()=>CUR.mode==='off'?null:(CUR.mode==='auto'&&!CUR.genre)?null:FIXCH;
 
 let E=null; /* nodes for the current AudioContext */
 const ctx=()=>{try{return window.GLCTC_WS&&GLCTC_WS.ac&&GLCTC_WS.ac()}catch(e){return null}};
@@ -17328,6 +17338,7 @@ const LS='glctc1.mastering.v6';   /* v151/v153: learned drives are dropped (comb
 /* v200: the v155 '+8 dB maximum-loudness' boost is removed - it crushed every genre (techno measured 7 dB louder than your record with 8.8 dB of limiting). Targets now come from your records. */
 {const F={deephouse:-2.3,jungle:-1.0,eastcoast:-3.7,phonk:-3.2,lofi:-4.8,amapiano:-3.6,reggae:-3.7,ska:-2.5,synthwave:-1.9};for(const g in F)if(DRIVE0[g]!=null)DRIVE0[g]=+(DRIVE0[g]+F[g]).toFixed(1)}   /* v151: re-measured starting drives (comb fix, new master chain, new low end) */   /* v107: drill / trap / southern targets changed - old learned drives are dropped */
 for(const g in DRIVE0)DRIVE0[g]=+(DRIVE0[g]+3.7).toFixed(1);   /* LIFT v1: start drives +3.5 dB (the other 1.5 dB comes from the true-peak ceiling) */
+const FIXED_DRIVE=10;   /* FIXED v1: one drive for every song - the true-peak limiter is the only limiter; no auto loudness chasing */
 const S={on:true,style:'auto',genre:null,drive:3,locked:false,st:[],drop:0,lastAdj:0,learn:{},gr:0,lufs:null};
 try{const x=JSON.parse(localStorage.getItem(LS)||'null');if(x?.lv===203&&x.learn&&typeof x.learn==='object')S.learn=x.learn;}catch(e){}
 const save=()=>{try{localStorage.setItem(LS,JSON.stringify({lv:203,learn:S.learn}))}catch(e){}};
@@ -17346,11 +17357,11 @@ function build(c){
  X.side.connect(X.hp1);X.hp1.connect(X.hp2);c._side=X.side;
  X.mid.connect(X.mg,0,0);X.mid.connect(X.mg,0,1);X.hp2.connect(X.mg,0,0);X.hp2.connect(X.inv);X.inv.connect(X.mg,0,1);
  X.drive=g(1);c._tb=X.tb=[0,1,2,3,4,5].map(()=>{const f=c.createBiquadFilter();f.type='peaking';f.gain.value=0;return f});X.mg.connect(X.tb[0]);for(let i=0;i<5;i++)X.tb[i].connect(X.tb[i+1]);X.tb[5].connect(X.drive);   /* v146: tonal-balance EQ (steered by GLCTC_TONE in songs, flat otherwise) */
- X.clipIn=g(.5);X.clip=c.createWaveShaper();X.clip.oversample='2x';{const n=4097,cv=new Float32Array(n),K0=.7,R=.5;for(let i=0;i<n;i++){const x=(i/(n-1)*2-1)*2,a=Math.abs(x),y=a<=K0?a:K0+R*Math.tanh((a-K0)/R);cv[i]=x<0?-y:y}X.clip.curve=cv}X.clipIn.connect(X.clip);   /* v144 PUNCH CLIPPER: drum peaks are rounded off (soft knee at -3 dBFS) before the brick-wall limiter, so kicks and snares hit instead of pumping the whole mix */
+ X.clipIn=g(.5);X.clip=c.createWaveShaper();X.clip.oversample='2x';{const n=4097,cv=new Float32Array(n),K0=.7,R=.5;for(let i=0;i<n;i++){const x=(i/(n-1)*2-1)*2,a=Math.abs(x),y=a<=K0?a:K0+R*Math.tanh((a-K0)/R);cv[i]=x<0?-y:y}X.clip.curve=cv}X.clipIn.connect(X.clip);{const n=4097,id=new Float32Array(n);for(let j=0;j<n;j++)id[j]=(j/(n-1)*2-1)*2;X.clip.curve=id;X.clip.oversample='none'}   /* FIXED v1: punch clipper made linear (drums clip on their own bus now) */   /* v144 PUNCH CLIPPER: drum peaks are rounded off (soft knee at -3 dBFS) before the brick-wall limiter, so kicks and snares hit instead of pumping the whole mix */
  /* v146 SPLIT CLIP: the kick / bass peaks (below 120 Hz) are rounded off on their own, so the leads, pads, keys and vocals above
     never get crushed by a kick hitting the clipper (no intermodulation grit on the music) */
  X.xl=[0,1].map(()=>{const f=c.createBiquadFilter();f.type='lowpass';f.frequency.value=120;f.Q.value=.7071;return f});X.xh=[0,1].map(()=>{const f=c.createBiquadFilter();f.type='highpass';f.frequency.value=120;f.Q.value=.7071;return f});
- X.loIn=g(.5);X.loMk=g(1);X.clMk=g(1);X.loClip=c.createWaveShaper();X.loClip.oversample='2x';{const n=4097,cv=new Float32Array(n),K0=.66,R=.4;   /* SLAM v1: knee .55 -> .66, the kick was being flattened down to the sub's level */for(let i=0;i<n;i++){const x=(i/(n-1)*2-1)*2,a=Math.abs(x),y=a<=K0?a:K0+R*Math.tanh((a-K0)/R);cv[i]=x<0?-y:y}X.loClip.curve=cv}X.sum=g(1);
+ X.loIn=g(.5);X.loMk=g(1);X.clMk=g(1);X.loClip=c.createWaveShaper();X.loClip.oversample='2x';{const n=4097,cv=new Float32Array(n),K0=.66,R=.4;   /* SLAM v1: knee .55 -> .66, the kick was being flattened down to the sub's level */for(let i=0;i<n;i++){const x=(i/(n-1)*2-1)*2,a=Math.abs(x),y=a<=K0?a:K0+R*Math.tanh((a-K0)/R);cv[i]=x<0?-y:y}X.loClip.curve=cv}{const n=4097,id=new Float32Array(n);for(let j=0;j<n;j++)id[j]=(j/(n-1)*2-1)*2;X.loClip.curve=id;X.loClip.oversample='none'}   /* FIXED v1: low split-clipper made linear */X.sum=g(1);
  X.drive.connect(X.xl[0]);X.xl[0].connect(X.xl[1]);X.xl[1].connect(X.loIn);X.loIn.connect(X.loClip);X.loClip.connect(X.loMk);X.loMk.connect(X.sum);X.drive.connect(X.xh[0]);X.xh[0].connect(X.xh[1]);X.xh[1].connect(X.sum);
  try{mOut.disconnect(lim)}catch(e){}mOut.connect(X.in);X.sum.connect(X.clipIn);X.clip.connect(X.clMk);X.clMk.connect(lim);
  /* K-weighted loudness meter on the real output */
@@ -17372,7 +17383,7 @@ const X=ensure();if(!X)return;const v=S.on?dB(S.drive):1;try{X.drive.gain.setTar
 function setMono(){const X=ensure();if(!X)return;const f=S.on?120:10;X.hp1.frequency.value=f;X.hp2.frequency.value=f}
 function startSong(genre){
  S.on=true;S.style='auto';S.genre=genre||S.genre;S.locked=false;S.st=[];S.dst=[];S.ok=0;S.next=25;S.kind=null;S.drop=0;
- const L=S.learn[S.genre+'|'+styleKey()];setDrive(Number.isFinite(L)?L:(DRIVE0[S.genre]??3)+ST_().off);setMono();applyStyle();
+ setDrive(FIXED_DRIVE);setMono();applyStyle();
 }
 function ms(a){a.getFloatTimeDomainData(N.buf);let s=0;const d=N.buf;for(let i=0;i<d.length;i++)s+=d[i]*d[i];return s/d.length}
 function kind(){try{const G=window.GLCTC_SONG;return G&&G.running()&&G.sectionKind?G.sectionKind():null}catch(e){return null}}
@@ -17384,7 +17395,7 @@ function tick(){
  try{const c=X.c,w=c._wlim?-20*Math.log10(Math.max(1e-4,Math.min(1,c._wlimGR||1))):-((c._flim&&c._flim.reduction)||0);S.gr=Math.max(-(c._lim.reduction||0),w)}catch(e){S.gr=0}   /* LIFT v1: read the limiter that is actually heard (the look-ahead worklet), not the bypassed browser compressor stuck at ~8 dB */
  const m=S.st.reduce((a,b)=>a+b,0)/S.st.length;S.lufs=m>1e-10?-.691+10*Math.log10(m):null;
  if(k!==S.kind){S.kind=k;if(k==="drop"){S.dst=[];S.ok=0;S.next=40}}
- if(!S.on||S.locked||k!=='drop'||!S.genre){return}
+ if(true){return}   /* FIXED v1: the auto-drive loop is off - it kept pushing every song into the limiter */
  /* only drop audio counts: a fresh window after every move, judged on 2.5 s of it */
  S.dst.push(p);S.drop++;if(S.dst.length<(S.next||25))return;
  const dm=S.dst.slice(-40).reduce((a,b)=>a+b,0)/Math.min(40,S.dst.length),dl=dm>1e-10?-.691+10*Math.log10(dm):-70;
@@ -17398,7 +17409,10 @@ function tick(){
 setInterval(()=>{try{tick()}catch(e){}},100);
 /* follow every new song: GLCTC_MIX.autoSong(genre) is called by GENERATE, NEW SONG ON LOAD and SURPRISE */
 (function hook(){const M=window.GLCTC_MIX;if(!M||!M.autoSong){setTimeout(hook,400);return}if(M.autoSong.__mst)return;const f=M.autoSong,w=function(g){const r=f.apply(this,arguments);try{if(typeof g==='string'&&g)startSong(g)}catch(e){}return r};w.__mst=1;M.autoSong=w})();
-setInterval(()=>{try{if(ac()&&(!N||N.c!==ac())){ensure();setDrive(S.drive);setMono()}}catch(e){}},700);
+setInterval(()=>{try{if(ac()&&(!N||N.c!==ac())){ensure();setDrive(S.drive);setMono()}
+  /* FIXED v1: once the true-peak limiter runs, the browser compressor in front of it is made fully transparent (it was a
+     brick-wall at -1.3 dB, or a -6 dB 3:1 compressor with LIMITER off) - one limiter on the master, not two */
+  const c=ac(),l=c&&c._lim;if(c&&c._wlim&&l&&(l.ratio.value!==1||l.threshold.value!==0)){l.threshold.value=0;l.ratio.value=1;l.knee.value=0;if(c._limTrim)c._limTrim.gain.value=1}}catch(e){}},700);
 window.GLCTC_MASTERING={state:()=>({on:S.on,genre:S.genre,drive:S.drive,locked:S.locked,lufs:S.lufs,gr:S.gr,target:tgt(S.genre),style:styleKey()}),set:on=>{S.on=!!on;save();setDrive(S.drive);setMono();applyStyle()},startSong,setDrive,TARGET,DRIVE0,setStyle,style:()=>({choice:S.style,active:styleKey(),target:tgt(S.genre),cap:ST_().cap}),STYLES,autoStyle};
 })();
 </script>
@@ -19056,7 +19070,7 @@ const REF={
 const FAMT={dnb:'bass',jungle:'bass',liquid:'bass',breaks:'bass',nuskool:'bass',dubstep:'bass',electro:'bass',garage:'bass',
  hiphop:'hip',eastcoast:'hip',westcoast:'hip',south:'hip',ukhiphop:'hip',drill:'hip',trap:'hip',phonk:'hip',reggae:'hip',
  lofi:'chill',ambient:'chill',meditation:'chill',synthwave:'club',pop:'club',ska:'club'};
-const refOf=g=>REF[FAMT[g]||'club'];
+const refOf=g=>REF.club;   /* FIXED v1: one tonal reference for every song */
 /* the six master bands: which third-octaves each one answers for, and its range (cut, boost) */
 const MB=[{type:'lowshelf',f:70,band:[40,50],rng:[0,0],low:1},   /* deep sub is left to the arrangement */{type:'peaking',f:250,q:.8,band:[160,200,250,315],rng:[-4,3],low:1},
  {type:'peaking',f:700,q:.8,band:[400,500,630,800,1000],rng:[-3,6]},{type:'peaking',f:1900,q:.8,band:[1250,1600,2000,2500],rng:[-5,5]},

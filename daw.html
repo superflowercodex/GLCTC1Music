@@ -8233,7 +8233,7 @@ function applyLimiter(){const c=audioCtx,l=c&&c._lim;if(!l)return;let T,R;if(ST.
  function mlScript(){return new Promise((res,rej)=>{if(window.supabase&&window.supabase.createClient)return res();const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';s.onload=()=>window.supabase&&window.supabase.createClient?res():rej(Error('Master Library code did not load'));s.onerror=()=>rej(Error('Could not reach the Master Library. Check your connection.'));document.head.append(s)})}
  async function mlClient(){if(ML.client)return ML.client;await mlScript();ML.client=window.supabase.createClient(ML.url,ML.key);return ML.client}
  async function mlFetch(force){if(ML.rows&&!force)return ML.rows;const c=await mlClient();let all=[],from=0;for(let g=0;g<50;g++){const {data,error}=await c.from('master_library').select('*').range(from,from+999);if(error)throw Error(error.message||'Library query failed');if(!data||!data.length)break;all=all.concat(data);if(data.length<1000)break;from+=1000}
-  ML.rows=all.filter(r=>r&&String(r['ID Cat No']||'').trim()).map(r=>({id:r.id||r['ID Cat No'],cat:String(r['ID Cat No']||''),artist:r['Artist']||'',title:r['Track Title']||'',genre:r['Genre']||'',bpm:parseFloat(r['BPM'])||0,key:r['Key']||'',master:r['Master Audio']||'',stems:[r['Stem 1'],r['Stem 2'],r['Stem 3'],r['Stem 4']].map(x=>String(x||'').trim())}));return ML.rows}
+  ML.rows=all.filter(r=>r&&String(r['ID Cat No']||'').trim()).map(r=>({id:r.id||r['ID Cat No'],cat:String(r['ID Cat No']||''),artist:r['Artist']||'',title:r['Track Title']||'',genre:r['Genre']||'',bpm:parseFloat(r['BPM'])||0,key:r['Key']||'',hz:+(r['Frequency (Hz)']??r['frequency_hz']??0)||0,notes:String(r['Notes']??r['notes']??''),master:r['Master Audio']||'',stems:[r['Stem 1'],r['Stem 2'],r['Stem 3'],r['Stem 4']].map(x=>String(x||'').trim())}));return ML.rows}
  async function mlUrl(path){if(/^(https?:|blob:|data:)/i.test(path))return path;const c=await mlClient();const {data,error}=await c.storage.from('tracks').createSignedUrl(path,3600);if(error||!data||!data.signedUrl)throw Error('Could not open '+path);return data.signedUrl}
  async function mlAudio(path,label){if(ML.cache.has(path))return ML.cache.get(path);swSay('DOWNLOADING '+label+'…');const r=await fetch(await mlUrl(path));if(!r.ok)throw Error('Download failed ('+r.status+')');const b=await swDecode(await r.arrayBuffer());ML.cache.set(path,b);if(ML.cache.size>12)ML.cache.delete(ML.cache.keys().next().value);return b}
  const mlName=r=>(r.artist?r.artist+' — ':'')+(r.title||r.cat||'Track');
@@ -8326,7 +8326,7 @@ function glctcBeatGrid(mono, sr, hint){
    const sourceBpm=Number(r.bpm)>=30&&Number(r.bpm)<=300?Number(r.bpm):GLCTC_CLOCK.bpm;
    r=Object.assign({},r,{bpm:sourceBpm});
    window.GLCTC_TRANSPORT?.stop();window.GLCTC_SONG?.stop(true);swStopAll();
-   if(r.bpm&&window.GLCTC_MASTER_SYNC)window.GLCTC_MASTER_SYNC.setBpm(r.bpm);try{let cl=true;try{cl=JSON.parse(localStorage.getItem('glctc1.remix.v1')||'{}').closest!==false}catch(e){}const b=cl&&window.GLCTC_REMIX&&GLCTC_REMIX.closestChakra&&GLCTC_REMIX.closestChakra(0);if(b&&GLCTC_TUNING.hz!==b.hz)GLCTC_TUNING.set(b.hz)}catch(e){}   /* v210: the song goes to its closest chakra */
+   if(r.bpm&&window.GLCTC_MASTER_SYNC)window.GLCTC_MASTER_SYNC.setBpm(r.bpm);try{let cl=true;try{cl=JSON.parse(localStorage.getItem('glctc1.remix.v1')||'{}').closest!==false}catch(e){}const b=cl&&window.GLCTC_REMIX&&GLCTC_REMIX.closestChakra&&([396,417,528,639,741,852,963].includes(+r.hz)?{hz:+r.hz}:GLCTC_REMIX.closestChakra(0));if(b&&GLCTC_TUNING.hz!==b.hz)GLCTC_TUNING.set(b.hz)}catch(e){}   /* v211: the song goes to its chakra grid (the library's saved Hz when it has one) */
    try{if(window.GLCTC_SONG&&GLCTC_SONG.matchTrack)await GLCTC_SONG.matchTrack(r)}catch(e){console.warn('composer match',e)}
    if(tok!==mlRemixTok)return;mlModulesJoin();
    const toTl=()=>{if(tok!==mlRemixTok)return;window.GLCTC_SONG?.stop(true);window.glctcTimeline?.stop(true);mlClearRemixStems(mlName(r));
@@ -19625,7 +19625,17 @@ function detectTuning(bufs,names){try{const use=bufs.filter((b,i)=>!/DRUM/i.test
  let c=Math.atan2(im,re)/(2*Math.PI)*100;if(c>50)c-=100;if(c<=-50)c+=100;return Math.round(c*2)/2}catch(e){console.warn('remix tuning',e);return 0}}
 /* the chakra that needs the smallest nudge for a song whose notes sit `off` cents from 440 */
 const CHAKRAS=[396,417,528,639,741,852,963];
-function closestChakra(off){off=off||0;const ref=440*Math.pow(2,off/1200);let best=null;for(const hz of CHAKRAS){const tot=1200*Math.log2(hz/440)-off,f=tot-100*Math.round(tot/100),sc=Math.abs(1200*Math.log2(hz/ref));if(!best||sc<best.sc)best={hz,f:Math.round(f*10)/10,sc}}return best}   /* v188: closest chakra to the song's own A4 by frequency (a 440 song -> 417); the song is nudged f cents onto that grid */
+function closestChakra(off){off=off||0;let best=null;for(const hz of CHAKRAS){const tot=1200*Math.log2(hz/440)-off,f=tot-100*Math.round(tot/100),sc=Math.abs(f);if(!best||sc<best.sc)best={hz,f:Math.round(f*10)/10,sc}}return best}   /* v211 GRID: only used when the Master Library has no Hz for the song -
+   the chakra grid the song's notes already sit on (the smallest nudge), the same reading Audio Analyse makes */
+/* v211 LIBRARY FIRST: Audio Analyse already measured every library song - read its answers instead of measuring again.
+   The song's tuning (cents from 440) comes from its notes, latest line wins: "Tuning: … (+4.3¢ from 440)" = that reading,
+   "[GLCTC1 (re-)tuned to the 528 Hz grid …]" = the audio now sits exactly on that grid, "original audio restored" = unknown again. */
+const gridCents=hz=>{const c=1200*Math.log2(hz/440);return c-100*Math.round(c/100)};
+function libTuning(notes){let off=null;for(const line of String(notes||'').split('\n')){
+  let m=/tuned to the (\d{3}) Hz grid/i.exec(line);if(m&&CHAKRAS.includes(+m[1])){off=gridCents(+m[1]);continue}
+  if(/original audio restored/i.test(line)){off=null;continue}
+  m=/^\s*Tuning:.*\(([+\-\u2212\u00b1]?)(\d+(?:\.\d+)?)\u00a2 from 440\)/i.exec(line);if(m){const v=+m[2];off=/[\-\u2212]/.test(m[1])?-v:v}}
+ return off==null||!isFinite(off)?null:Math.round(off*10)/10}
 function detectKey(bufs,names){const use=bufs.filter((b,i)=>!/DRUM/i.test(names[i]||''));const L=use.length?use:bufs,b0=L[0],sr=b0.sampleRate,dec=Math.max(1,Math.round(sr/11025)),fs=sr/dec;
  const from=Math.floor(b0.length*.12),to=Math.min(b0.length,from+Math.floor(sr*100)),n=Math.floor((to-from)/dec),x=new Float32Array(n);
  L.forEach(b=>{for(let c=0;c<b.numberOfChannels;c++){const d=b.getChannelData(c);for(let i=0;i<n;i++){let a=0;const o=from+i*dec;for(let j=0;j<dec;j++)a+=d[o+j]||0;x[i]+=a/dec}}});
@@ -19681,7 +19691,7 @@ function split(buf){return new Promise((res,rej)=>{const src=KIT().worker;if(!sr
   stopWorker();if(d.error){rej(Error(d.error));return}const c=ctx();res([0,1,2,3].map(s=>{const o=c.createBuffer(2,d.out[0].length,sr);o.copyToChannel(d.out[s*2],0);o.copyToChannel(d.out[s*2+1],1);return o}))};
  w.onerror=e=>{stopWorker();rej(Error(e.message||'splitter error'))};w.postMessage({L,R,sr,level:+PREF.iso||3},[L.buffer,R.buffer])})}
 async function loadSong(buf,name,opts){opts=opts||{};
- try{stop();clearDeck();RX.name=name;nameEl.textContent=name;
+ try{stop();clearDeck();RX.name=name;RX.libHz=CHAKRAS.includes(+opts.hz)?+opts.hz:0;nameEl.textContent=name;
   let stems,names=DEF_NAMES.slice();
   if(opts.stems&&opts.stems.length){stems=opts.stems;names=opts.names||stems.map((_,i)=>'STEM '+(i+1));while(stems.length<4){const c=ctx();stems.push(c.createBuffer(2,stems[0].length,stems[0].sampleRate));names.push('—')}stems=stems.slice(0,4);names=names.slice(0,4);say('LIBRARY STEMS LOADED · FINDING THE BEAT…')}
   else{say('SPLITTING '+fmtT(buf.duration)+' OF AUDIO…');stems=await split(buf)}
@@ -19689,18 +19699,18 @@ async function loadSong(buf,name,opts){opts=opts||{};
   RX.raw=stems;RX.names=names;
   say('FINDING THE TEMPO AND THE FIRST DOWNBEAT…');await new Promise(r=>setTimeout(r,30));
   const A=analyse(stems.map(b=>b),opts.bpm||0);
-  say('MEASURING THE SONG\'S TUNING…');await new Promise(r=>setTimeout(r,20));RX.off=detectTuning(stems,names);
+  {const lt=opts.notes!=null?libTuning(opts.notes):null;if(lt!=null){RX.off=lt;RX.offSrc='library'}else{say('MEASURING THE SONG\'S TUNING…');await new Promise(r=>setTimeout(r,20));RX.off=detectTuning(stems,names);RX.offSrc='measured'}}
   if(PREF.closest!==false)pickChakra(true);
   RX.genre=opts.genre||'';RX.key=parseKey(opts.key)||(say('FINDING THE KEY…'),await new Promise(r=>setTimeout(r,20)),detectKey(stems,names,A.cut,240/A.bpm));
   RX.bpm=A.bpm;RX.grid0=A.grid0;RX.proposed=A.cut;RX.cut=0;RX.cutApplied=false;RX.stems=stems;
   buildPeaks();RX.view={t0:0,t1:Math.min(len/stems[0].sampleRate,Math.max(20,A.cut+16*240/A.bpm))};
   offer.style.display='';paintOffer();paintAll();
-  say('4 STEMS READY · '+A.bpm+' BPM · KEY '+keyName(RX.key).toUpperCase()+(RX.key.src==='detected'?' (DETECTED)':'')+' · SONG TUNED A4 = '+(Math.round(REF()*10)/10)+' → '+heartLabel(HEART())+' ('+(HEART().f>0?'+':'')+HEART().f+'¢)'+' · FIRST DOWNBEAT AT '+fmtT(A.cut));
+  say('4 STEMS READY · '+A.bpm+' BPM · KEY '+keyName(RX.key).toUpperCase()+(RX.key.src==='detected'?' (DETECTED)':'')+' · SONG TUNED A4 = '+(Math.round(REF()*10)/10)+' → '+heartLabel(HEART())+(RX.libHz&&HEART().hz===RX.libHz?' (LIBRARY Hz)':'')+(RX.offSrc==='library'?' · TUNING FROM LIBRARY':'')+' ('+(HEART().f>0?'+':'')+HEART().f+'¢)'+' · FIRST DOWNBEAT AT '+fmtT(A.cut));
   await retune();paintOffer();
   if(PREF.autoMatch!==false){await matchModules(true);paintOffer()}
  }catch(e){stopWorker();say('LOAD FAILED · '+e.message,true)}}
-function pickChakra(quiet){const b=closestChakra(RX.off),T=window.GLCTC_TUNING;if(!T||!b)return null;if(T.hz!==b.hz){RX.quiet=!!quiet;try{T.set(b.hz)}finally{RX.quiet=false}}return b}
-function clearDeck(){RX.off=0;RX.raw=RX.stems=RX.peaks=null;RX.tn=null;tuneTok++;RX.cutApplied=false;offer.style.display='none';paintAll()}
+function pickChakra(quiet){const b=CHAKRAS.includes(RX.libHz)?{hz:RX.libHz,lib:true}:closestChakra(RX.off),T=window.GLCTC_TUNING;if(!T||!b)return null;if(T.hz!==b.hz){RX.quiet=!!quiet;try{T.set(b.hz)}finally{RX.quiet=false}}return b}
+function clearDeck(){RX.off=0;RX.libHz=0;RX.offSrc='';RX.raw=RX.stems=RX.peaks=null;RX.tn=null;tuneTok++;RX.cutApplied=false;offer.style.display='none';paintAll()}
 async function fromFile(f){if(!f)return;try{say('DECODING '+f.name+'…');const c=ctx();const b=await c.decodeAudioData(await f.arrayBuffer());await loadSong(b,f.name.replace(/\.[^.]+$/,''))}catch(e){say('COULD NOT READ THAT FILE · '+(e.message||'unsupported audio'),true)}}
 /* Master Library */
 const libBox=E('div',{class:'rx-lib',style:'display:none'}),libQ=E('input',{type:'search',class:'rx-q',placeholder:'Search artist, title, genre, key, BPM…','aria-label':'Search the Master Library'}),libList=E('div',{class:'rx-liblist'});
@@ -19713,8 +19723,8 @@ function libRender(){libList.innerHTML='';if(!libRows){libList.append(E('div',{c
  if(rows.length>120)libList.append(E('div',{class:'rx-empty',text:'SHOWING 120 OF '+rows.length+' · SEARCH TO NARROW'}))}
 async function libOpen(){libBox.style.display='';const L=KIT().lib;if(!L){libRows=[];libList.innerHTML='';libList.append(E('div',{class:'rx-empty',text:'MASTER LIBRARY IS NOT AVAILABLE ON THIS PAGE'}));return}libRender();try{libRows=await L.fetch(false);libRender()}catch(e){libList.innerHTML='';libList.append(E('div',{class:'rx-empty',text:'MASTER LIBRARY UNAVAILABLE · '+e.message}))}}
 async function libLoad(r){const L=KIT().lib;libBox.style.display='none';try{const nm=L.name(r),list=r.stems.map((p,i)=>[p,i]).filter(x=>x[0]);
- if(list.length>=2){const bufs=[];for(const [p,i] of list){say('DOWNLOADING STEM '+(i+1)+' OF '+list.length+' · '+nm+'…');bufs.push(await L.audio(p,'STEM '+(i+1)))}await loadSong(null,nm,{stems:bufs,names:list.map(x=>'STEM '+(x[1]+1)),bpm:r.bpm,key:r.key,genre:r.genre})}
- else if(r.master){say('DOWNLOADING '+nm+'…');const b=await L.audio(r.master,'MASTER');await loadSong(b,nm,{bpm:r.bpm,key:r.key,genre:r.genre})}
+ if(list.length>=2){const bufs=[];for(const [p,i] of list){say('DOWNLOADING STEM '+(i+1)+' OF '+list.length+' · '+nm+'…');bufs.push(await L.audio(p,'STEM '+(i+1)))}await loadSong(null,nm,{stems:bufs,names:list.map(x=>'STEM '+(x[1]+1)),bpm:r.bpm,key:r.key,genre:r.genre,hz:r.hz,notes:r.notes})}
+ else if(r.master){say('DOWNLOADING '+nm+'…');const b=await L.audio(r.master,'MASTER');await loadSong(b,nm,{bpm:r.bpm,key:r.key,genre:r.genre,hz:r.hz,notes:r.notes})}
  else throw Error('This track has no audio');return !!RX.stems}catch(e){say('LIBRARY LOAD FAILED · '+e.message,true);return false}}
 
 /* ---------------- first cut ---------------- */
@@ -19837,11 +19847,11 @@ const undoBtn=B('↺ UNDO CUT','rx-danger',undoCut);
 const keySel=E('select',{class:'rx-sel','aria-label':'Song key'});['major','minor'].forEach(md=>KEYN.forEach((n,pc)=>keySel.append(E('option',{value:pc+'|'+md,text:'KEY · '+n+' '+md.toUpperCase()}))));keySel.onchange=()=>{const [pc,md]=keySel.value.split('|');RX.key={pc:+pc,mode:md,src:'you'};paintOffer();say('KEY SET TO '+keyName(RX.key).toUpperCase()+' · PRESS 🎹 MATCH MODULES')};
 const matchBtn=B('🎹 MATCH MODULES · KEY + BPM','rx-go',()=>matchModules(false),'Rewrite every module (bass, chords, leads) in this song\'s key and tempo, on your chakra tuning (the stems are tuned to it too)');
 const autoM=E('input',{type:'checkbox'});autoM.checked=PREF.autoMatch!==false;autoM.onchange=()=>{PREF.autoMatch=autoM.checked;savePref()};const autoLab=E('label',{class:'rx-chk',title:'Match the modules to every song you load'},autoM,E('span',{text:'AUTO-MATCH ON LOAD'}));
-const closeC=E('input',{type:'checkbox'});closeC.checked=PREF.closest!==false;closeC.onchange=async()=>{PREF.closest=closeC.checked;savePref();if(closeC.checked&&RX.raw){pickChakra(true);await retune();if(PREF.autoMatch!==false&&RX.key)await matchModules(true);paintOffer()}};const closeLab=E('label',{class:'rx-chk',title:'Each song switches the app to the chakra frequency nearest its own tuning, so the stems are nudged as little as possible. Off: the song is tuned to the chakra you have chosen.'},closeC,E('span',{text:'SONG → CLOSEST CHAKRA'}));
+const closeC=E('input',{type:'checkbox'});closeC.checked=PREF.closest!==false;closeC.onchange=async()=>{PREF.closest=closeC.checked;savePref();if(closeC.checked&&RX.raw){pickChakra(true);await retune();if(PREF.autoMatch!==false&&RX.key)await matchModules(true);paintOffer()}};const closeLab=E('label',{class:'rx-chk',title:'Each song switches the app to its own chakra: the Master Library frequency (set by Audio Analyse) for library tracks, or for other songs the chakra grid its notes already sit on. Off: the song is tuned to the chakra you have chosen.'},closeC,E('span',{text:'SONG → ITS CHAKRA GRID'}));
 const keyInfo=E('span',{class:'rx-lab'});
 function paintOffer(){if(!RX.raw){offer.style.display='none';return}offer.style.display='';bpmIn.value=String(RX.bpm);
  offerTxt.innerHTML='';offerTxt.append(E('b',{text:RX.cutApplied?'✓ FIRST CUT APPLIED':'✂ FIRST CUT READY'}),E('span',{text:RX.cutApplied?'All four stems start on the downbeat at '+fmtT(RX.cut)+' of the original · bar 1 = the drop-in point':'First downbeat found at '+fmtT(RX.proposed)+' · drag the gold marker or nudge it, audition the loop, then apply it to all four stems at once'}));
- if(RX.key){keySel.value=RX.key.pc+'|'+RX.key.mode;keyInfo.textContent=RX.key.src==='detected'?'KEY DETECTED '+(RX.key.conf>.5?'· SURE':RX.key.conf>.25?'· LIKELY':'· CHECK IT'):RX.key.src==='library'?'KEY FROM LIBRARY':'KEY SET BY YOU';{const H=HEART();keyInfo.textContent+=' · SONG A4 '+(Math.round(REF()*10)/10)+' → '+heartLabel(H)+(Math.abs(H.f)>=3?(tunedOK()?' · STEMS TUNED '+(H.f>0?'+':'')+H.f+'¢':' · TUNING STEMS…'):' · ALREADY IN TUNE ('+(H.f>0?'+':'')+H.f+'¢) · STEMS UNTOUCHED')}}
+ if(RX.key){keySel.value=RX.key.pc+'|'+RX.key.mode;keyInfo.textContent=RX.key.src==='detected'?'KEY DETECTED '+(RX.key.conf>.5?'· SURE':RX.key.conf>.25?'· LIKELY':'· CHECK IT'):RX.key.src==='library'?'KEY FROM LIBRARY':'KEY SET BY YOU';{const H=HEART();keyInfo.textContent+=' · SONG A4 '+(Math.round(REF()*10)/10)+(RX.offSrc==='library'?' (LIBRARY)':'')+' → '+heartLabel(H)+(RX.libHz&&H.hz===RX.libHz?' (LIBRARY Hz)':'')+(Math.abs(H.f)>=3?(tunedOK()?' · STEMS TUNED '+(H.f>0?'+':'')+H.f+'¢':' · TUNING STEMS…'):' · ALREADY IN TUNE ('+(H.f>0?'+':'')+H.f+'¢) · STEMS UNTOUCHED')}}
  applyBtn.style.display=RX.cutApplied?'none':'';undoBtn.style.display=RX.cutApplied?'':'none';nudgeRow.style.display=RX.cutApplied?'none':''}
 offer.append(offerTxt,E('div',{class:'rx-row'},applyBtn,auditionBtn,undoBtn,E('span',{class:'rx-lab',text:'SONG BPM'}),bpmIn,halfB,dblB),nudgeRow,E('div',{class:'rx-row'},keySel,matchBtn,autoLab,closeLab,keyInfo),E('div',{class:'rx-row'},syncSel));
 /* transport + editor tools */

@@ -60,7 +60,7 @@ class GLim extends AudioWorkletProcessor{
   this.hx=[new Float32Array(8),new Float32Array(8)];this.hp=0;this.D=4;
   this.dl=[new Float32Array(L+4),new Float32Array(L+4)];this.dp=0;
   this.hv=new Float32Array(L+3);this.hi=new Int32Array(L+3);this.hh=0;this.ht=0;this.n=0;
-  this.box=new Float32Array(L);this.bp=0;this.sum=L;this.box.fill(1);this.r=1;this.gr=1}
+  this.box=new Float32Array(L);this.bp=0;this.sum=L;this.box.fill(1);this.r=1;this.gr=1;this.gp=1}
  process(ins,outs,P){const i0=ins[0],o=outs[0];if(!o||!o.length)return true;
   const a=i0&&i0[0]?i0[0]:null,b=i0&&i0[1]?i0[1]:a,N=o[0].length,L=this.L,c=P.ceiling[0],rel=Math.exp(-1/(Math.max(.01,P.release[0])*sampleRate));
   const oa=o[0],ob=o[1]||null,dA=this.dl[0],dB=this.dl[1],hv=this.hv,hi=this.hi,Q=L+3;let gmin=1;
@@ -78,7 +78,7 @@ class GLim extends AudioWorkletProcessor{
    const p=this.dp,da=dA[p],db=dB[p];dA[p]=x;dB[p]=y;this.dp=(p+1)%DL;
    let u=da*g,v=db*g;if(u>c)u=c;else if(u<-c)u=-c;if(v>c)v=c;else if(v<-c)v=-c;
    oa[k]=u;if(ob)ob[k]=v}
-  this.gr=gmin;if((this.n&16383)<N)this.port.postMessage(gmin);return true}}
+  this.gr=gmin;if(gmin<this.gp)this.gp=gmin;if((this.n&16383)<N){this.port.postMessage(this.gp);this.gp=1}return true}}   /* LEVEL v1: deepest reduction of the whole period */
 registerProcessor('glctc-limiter',GLim);
 class GRec extends AudioWorkletProcessor{
  constructor(){super();this.on=false;this.F=16384;this.a=new Float32Array(this.F);this.b=new Float32Array(this.F);this.p=0;
@@ -9464,10 +9464,10 @@ function composerBuses(genre,on){
  const SLAM=soft?0:1;if(SLAM)MF.m=Math.min(hard?-1:1,(MF.m||0)-1.5);   /* music never more than +1 dB (techno / tech house had +3-4 dB over their drums) */
  const plan=[   /* FIXED v1: ONE bus setup for every song - club drums, solid bass, open music. Only the LEVELS still follow the song
      (the measured balance trims below); no bus has two compressors any more (the strip glue is off where an insert compressor works). */
-  {i:0,name:'DRUMS',vol:+(DV*Math.pow(10,(BAL14+SLAM*2.5)/20)).toFixed(3),ids:['bl','mine','lp'],fx:{on:true,lc:28,hc:19500,drv:.06,glue:0,dly:0,rev:0},
+  {i:0,name:'DRUMS',vol:+(DV*Math.pow(10,(BAL14+SLAM*2.5-3)/20)).toFixed(3)/* LEVEL v1: -3 dB - across 12 genres the drums ran 13 dB over the music on average and drove the limiter 8 dB */,ids:['bl','mine','lp'],fx:{on:true,lc:28,hc:19500,drv:.06,glue:0,dly:0,rev:0},
    ins:[peq(KF,2,1.1,5000,2.5,.8),peq(400,-2.5,1.2,10500,4,.7),peq(200,1.5,1.4,3300,3,.9),fx('punch',{amt:.6,att:.02}),fx('pcomp',{thr:-30,ratio:4,att:.003,rel:.12,mix:.3})]},
   {i:1,name:'SUB',ids:['sub'],vol:SLAM?+((e808?.85:g==='electro'?.7:boom?.8:.9)*(boom?.75:.63)).toFixed(3):e808?.85:g==='electro'?.7:boom?.8:.9,fx:{on:true,lc:24,hc:160,drv:0,glue:0,dly:0,rev:0},
-   ins:[{type:'util',p:{gain:0,pan:0,mono:1,inv:0}}]},   /* FIXED v2: SUB back to 0 dB (on request - deep house showed the sub 16-20 dB over the mids; the +5 was too much) */
+   ins:[{type:'util',p:{gain:-2,pan:0,mono:1,inv:0}}]},   /* FIXED v3: SUB -2 dB (on request). FIXED v2: SUB back to 0 dB (on request - deep house showed the sub 16-20 dB over the mids; the +5 was too much) */
   {i:2,name:'BASS',ids:['lee'],fx:{on:true,lc:40,hc:12000,drv:.08,glue:0,dly:0,rev:0},
    ins:[peq(260,-2,1,1100,1.5,.9),comp(-18,3,.01,.15)]},
   {i:3,name:'SYNTHS',ids:['s101','go'],fx:{on:true,lc:140,hc:19500,drv:0,glue:0,dly:0,rev:0},
@@ -9482,7 +9482,7 @@ function composerBuses(genre,on){
   {const bu=plan[2].ins.find(f=>f.type==='util');if(bu)bu.p.gain=+Math.max(-24,bu.p.gain-10).toFixed(1);else plan[2].ins.push(ut(-10))}   /* BASS v1: BASS bus -10 dB (on request) - the bass was eating the master headroom */
   if(Math.abs(MF.m)>.05)[3,4,5].forEach(i=>plan[i].ins.push(ut(MF.m)));
   {const k2=(MF.k2||0)+SLAM*(boom?3:4);if(Math.abs(k2)>.05)plan[0].ins.push(peq(KF,+k2.toFixed(1),.7,120,0,1))}
-  plan[0].ins.push(fx('clip',{drive:3,ceil:-1,out:0}))}   /* FIXED v1: the drums slam HERE - a soft clipper on the drum bus only, so the master never has to squash the whole mix for them */   /* SLAM v1: kick +3 dB after the punch compressors, where it is not squashed back */   /* kick trim AFTER the punch compressors (an EQ in front of them is partly undone by the compressor) */
+  plan[0].ins.push(fx('clip',{drive:5,ceil:-1,out:-4}))}   /* LEVEL v1: drive 5 / out -4 - the drums had 13-19 dB crest and the clipper at drive 3 never touched them; now it shaves ~4-5 dB off the kick + snare peaks */   /* FIXED v1: the drums slam HERE - a soft clipper on the drum bus only, so the master never has to squash the whole mix for them */   /* SLAM v1: kick +3 dB after the punch compressors, where it is not squashed back */   /* kick trim AFTER the punch compressors (an EQ in front of them is partly undone by the compressor) */
  const clearIns=i=>{const ch=chainOf('bus:'+i,true),keep=ch.filter(f=>!f._composer);ch.splice(0,ch.length,...keep);persist('bus:'+i);rebuild('bus:'+i)};
  plan.forEach(P=>{if(!mine(P.i))return;
   CB_IDS.forEach(id=>{const k='mod:'+id;if(B.routeOf(k)===P.i)B.setRoute(k,null);if((B.sends(k)[P.i]||0)>0)B.setSend(k,P.i,0)});
@@ -17338,10 +17338,10 @@ const LS='glctc1.mastering.v6';   /* v151/v153: learned drives are dropped (comb
 /* v200: the v155 '+8 dB maximum-loudness' boost is removed - it crushed every genre (techno measured 7 dB louder than your record with 8.8 dB of limiting). Targets now come from your records. */
 {const F={deephouse:-2.3,jungle:-1.0,eastcoast:-3.7,phonk:-3.2,lofi:-4.8,amapiano:-3.6,reggae:-3.7,ska:-2.5,synthwave:-1.9};for(const g in F)if(DRIVE0[g]!=null)DRIVE0[g]=+(DRIVE0[g]+F[g]).toFixed(1)}   /* v151: re-measured starting drives (comb fix, new master chain, new low end) */   /* v107: drill / trap / southern targets changed - old learned drives are dropped */
 for(const g in DRIVE0)DRIVE0[g]=+(DRIVE0[g]+3.7).toFixed(1);   /* LIFT v1: start drives +3.5 dB (the other 1.5 dB comes from the true-peak ceiling) */
-const FIXED_DRIVE=13;   /* FIXED v2: +3 dB after the SUB came down 5 dB (measured: still ~9 dB crest) */   /* FIXED v1: one drive for every song - the true-peak limiter is the only limiter; no auto loudness chasing */
+const FIXED_DRIVE=7;   /* LEVEL v1: starting input gain - the middle of where 12 genres settled (~3 afro house ... ~9 trap); each genre then remembers its own */    /* FIXED v2: +3 dB after the SUB came down 5 dB (measured: still ~9 dB crest) */   /* FIXED v1: one drive for every song - the true-peak limiter is the only limiter; no auto loudness chasing */
 const S={on:true,style:'auto',genre:null,drive:3,locked:false,st:[],drop:0,lastAdj:0,learn:{},gr:0,lufs:null};
-try{const x=JSON.parse(localStorage.getItem(LS)||'null');if(x?.lv===203&&x.learn&&typeof x.learn==='object')S.learn=x.learn;}catch(e){}
-const save=()=>{try{localStorage.setItem(LS,JSON.stringify({lv:203,learn:S.learn}))}catch(e){}};
+try{const x=JSON.parse(localStorage.getItem(LS)||'null');if(x?.lv===207&&x.learn&&typeof x.learn==='object')S.learn=x.learn;}catch(e){}
+const save=()=>{try{localStorage.setItem(LS,JSON.stringify({lv:207,learn:S.learn}))}catch(e){}};
 const ac=()=>{try{return window.GLCTC_WS&&GLCTC_WS.ac&&GLCTC_WS.ac()}catch(e){return null}};
 let N=null;
 function build(c){
@@ -17383,7 +17383,7 @@ const X=ensure();if(!X)return;const v=S.on?dB(S.drive):1;try{X.drive.gain.setTar
 function setMono(){const X=ensure();if(!X)return;const f=S.on?120:10;X.hp1.frequency.value=f;X.hp2.frequency.value=f}
 function startSong(genre){
  S.on=true;S.style='auto';S.genre=genre||S.genre;S.locked=false;S.st=[];S.dst=[];S.ok=0;S.next=25;S.kind=null;S.drop=0;
- setDrive(FIXED_DRIVE);setMono();applyStyle();
+ {const L=S.learn[S.genre+'|lvl'];setDrive(Number.isFinite(L)?L:FIXED_DRIVE)}S.gw=[];setMono();applyStyle();   /* LEVEL v1: start from this genre's last input gain */
 }
 function ms(a){a.getFloatTimeDomainData(N.buf);let s=0;const d=N.buf;for(let i=0;i<d.length;i++)s+=d[i]*d[i];return s/d.length}
 function kind(){try{const G=window.GLCTC_SONG;return G&&G.running()&&G.sectionKind?G.sectionKind():null}catch(e){return null}}
@@ -17395,7 +17395,15 @@ function tick(){
  try{const c=X.c,w=c._wlim?-20*Math.log10(Math.max(1e-4,Math.min(1,c._wlimGR||1))):-((c._flim&&c._flim.reduction)||0);S.gr=Math.max(-(c._lim.reduction||0),w)}catch(e){S.gr=0}   /* LIFT v1: read the limiter that is actually heard (the look-ahead worklet), not the bypassed browser compressor stuck at ~8 dB */
  const m=S.st.reduce((a,b)=>a+b,0)/S.st.length;S.lufs=m>1e-10?-.691+10*Math.log10(m):null;
  if(k!==S.kind){S.kind=k;if(k==="drop"){S.dst=[];S.ok=0;S.next=40}}
- if(true){return}   /* FIXED v1: the auto-drive loop is off - it kept pushing every song into the limiter */
+ /* LEVEL v1 INPUT GAIN: the FX are the same for every song, but songs differ in density (afro house drums ran 17 dB over the music
+    and the fixed drive pushed the limiter 7.8 dB). Like a mastering engineer setting input gain per track, the drive now sets each
+    song so the true-peak limiter does 2-3.5 dB in the drops - it never chases a loudness number. Down fast, up slowly. */
+ if(!Number.isFinite(S.gr))return;
+ if(k!==S.gk){S.gk=k;S.gw=[]}(S.gw=S.gw||[]).push(S.gr);if(S.gw.length<20)return;   /* down in any section, up only in drops (quiet parts stay quiet) */
+ const srt=S.gw.slice().sort((a,b)=>a-b),g90=srt[Math.floor(srt.length*.9)];S.gw=[];
+ let lv=0;if(g90>5)lv=-Math.min(3,g90-4.5);else if(g90<3&&k==='drop')lv=Math.min(2,(4-g90)*.8);   /* aim: 3-5 dB on the limiter's busiest moments (loud club, still open) */
+ if(lv){setDrive(Math.max(-8,Math.min(14,S.drive+lv)));S.learn[S.genre+'|lvl']=+S.drive.toFixed(2);save()}
+ return;
  /* only drop audio counts: a fresh window after every move, judged on 2.5 s of it */
  S.dst.push(p);S.drop++;if(S.dst.length<(S.next||25))return;
  const dm=S.dst.slice(-40).reduce((a,b)=>a+b,0)/Math.min(40,S.dst.length),dl=dm>1e-10?-.691+10*Math.log10(dm):-70;

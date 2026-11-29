@@ -203,6 +203,11 @@ section.panel.ix,#glctc1SongComposer,#glctc1ActionSequencer{content-visibility:a
   if(cv.__prio)return true;let reserved=0;list.forEach(x=>{if(x.__prio&&x.__sleep&&x.context===cv.context)reserved++});return awake+reserved<cap}
  function tick(){const now=performance.now();if(!buf)buf=new Float32Array(2048);let any=false;
   list.forEach(cv=>{if(!cv.context||cv.context.state==='closed'){list.delete(cv);return}any=true;if(cv.context.state!=='running')return;
+   /* SMOOTH v1: a reverb whose every output is muted (wet / return at 0) is unheard - it sleeps at once, whatever its input.
+      The master reverb sat here: return at 0, priority reverb, so it never slept and convolved the whole send bus for nothing. */
+   const mut=cv.__outs.length>0&&cv.__outs.every(([d])=>d&&d.gain&&typeof d.gain.value==='number'&&Math.abs(d.gain.value)<1e-5);
+   if(mut){if(!cv.__sleep)sleep(cv);cv.__m=1;return}
+   if(cv.__m){cv.__m=0;cv.__last=now;if(cv.__sleep&&roomFor(cv))wake(cv)}
    cv.__an.getFloatTimeDomainData(buf);let pk=0;for(let i=0;i<2048;i++){const v=buf[i]<0?-buf[i]:buf[i];if(v>pk)pk=v}
    cv.__lv=(cv.__lv||0)*.8+pk*.2;
    if(pk>1e-4){cv.__last=now;if(cv.__sleep&&roomFor(cv))wake(cv)}   /* v214: -80 dB floor (was -100 dB) - hiss and DC no longer keep a reverb running */
@@ -219,8 +224,8 @@ window.GLCTC_RATE=function(){let mode='auto',touch=false;try{try{touch=matchMedi
 
 /* v118 GLCTC_LEAD: how far ahead a live hit must be scheduled so its fade-in is never rendered late (late = click).
    It is measured from how the audio clock actually advances on this device (phones advance in bigger jumps). */
-(function(){let med=.012,last=null,diffs=[],c=null;
- function tick(){try{c=c||(window.__glctcCtxs||[]).find(x=>x&&x.state==='running');if(!c||c.state!=='running')return;const n=c.currentTime;if(last!=null&&n!==last){const d=n-last;if(d>0&&d<.2){diffs.push(d);if(diffs.length>120)diffs.shift();const s=diffs.slice().sort((a,b)=>a-b);med=s[Math.floor(s.length*.5)]}}last=n}catch(e){}}
+(function(){let med=.012,last=null,diffs=[],c=null,k=0;
+ function tick(){try{c=c||(window.__glctcCtxs||[]).find(x=>x&&x.state==='running');if(!c||c.state!=='running')return;const n=c.currentTime;if(last!=null&&n!==last){const d=n-last;if(d>0&&d<.2){diffs.push(d);if(diffs.length>120)diffs.shift();if(diffs.length<24||++k%16===0){const s=diffs.slice().sort((a,b)=>a-b);med=s[Math.floor(s.length*.5)]}}}last=n}catch(e){}}   /* SMOOTH v1: median re-sorted every 16th clock step, not every step */
  setInterval(tick,3);
  window.GLCTC_LEAD=function(){return Math.min(.045,Math.max(.006,med+.003))};
  window.GLCTC_LEAD.step=()=>med})();
@@ -17116,9 +17121,9 @@ if(document.readyState==='complete')addTile();else window.addEventListener('load
  function scan(){ZONES.forEach(z=>{const P=document.getElementById(z.panel);if(!P)return;P.querySelectorAll(z.cells).forEach(box=>{if(z.fader)box.__kzFader=true;if(make(box,z.theme)){const par=box.parentElement;if(par)par.classList.add('kz-on')}})})}
  /* keep knobs in step when presets, patterns, undo or other code change the slider values */
  setInterval(()=>{KN.forEach(st=>{if(!st.r.isConnected){KN.delete(st);return}if(!st.drag&&st.r.value!==st.last)st.paint()})},200);
- let t=0;const mo=new MutationObserver(()=>{if(!t)t=setTimeout(()=>{t=0;scan()},90)});
+ let t=0;const mo=new MutationObserver(()=>{if(!t)t=setTimeout(()=>{t=0;scan();mo.takeRecords()},(!!(window.GLCTC_SONG&&GLCTC_SONG.running&&GLCTC_SONG.running())||!!window.__glctcPlaying)?1000:90)});   /* SMOOTH v1: scan's own knob inserts no longer re-trigger it */
  function movePads(){const P=document.getElementById('mine909Panel');if(!P)return;const pw=P.querySelector('.mine909-padwrap');const sec=[...P.querySelectorAll('.bl-section')].find(x=>/FOUR EXTRA SAMPLE CHANNELS/i.test(x.textContent));if(!pw||!sec||pw.closest('.d09-padsec'))return;const hint=[...sec.children].reverse().find(c=>c.tagName==='P'||/saved in this browser/i.test(c.textContent));pw.classList.add('d09-padsec');const t=pw.querySelector('.mine909-subtitle');if(t)t.textContent='DRUM PADS · TAP TO PLAY · SAMPLE 1–4 PLAY YOUR LOADED SAMPLES';if(hint&&hint.parentElement===sec)sec.insertBefore(pw,hint);else sec.append(pw)}
- function start(){movePads();scan();ZONES.forEach(z=>{const P=document.getElementById(z.panel);if(P)mo.observe(P,{childList:true,subtree:true})})}
+ function start(){movePads();scan();ZONES.forEach(z=>{const P=document.getElementById(z.panel);if(P)mo.observe(P,{childList:true,subtree:true})});mo.takeRecords()}
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
  window.addEventListener('load',()=>setTimeout(()=>{movePads();scan()},300),{once:true});
  window.GLCTC_KNOBS={scan,count:()=>KN.size};
@@ -17804,10 +17809,11 @@ const M={
 window.__goKbLight=(m,on,seq)=>{['goU','goL'].forEach(id=>KB[id]&&KB[id].light(m,on,seq?'seq':'ext'))};
 document.addEventListener('change',e=>{if(e.target&&e.target.closest&&e.target.closest('#goKeyCard'))setTimeout(()=>{['goU','goL'].forEach(id=>KB[id]&&KB[id].sync())},30)},true);
 let busy=false;
-function arrange(){if(busy)return;busy=true;try{for(const k in M){try{M[k]()}catch(e){console.warn('Module layout '+k,e)}}}finally{busy=false}}
-let tm=0;const soon=()=>{clearTimeout(tm);tm=setTimeout(arrange,120)};
-function boot(){arrange();['looperPanel','beatLabPanel','mine909Panel','sub01Panel','lee303Panel','s101Panel','galacticOnePanel','voxPanel','wsPanel'].forEach(id=>{const p=$(id);if(p)new MutationObserver(soon).observe(p,{childList:true,subtree:true})});
- setInterval(()=>{arrange();['bl','mine'].forEach(id=>KB[id]&&KB[id].paint())},3000)}
+const OBS=[];   /* SMOOTH v1: arrange() used to re-trigger itself - its own element moves fired the panel watchers, which ran it again 120 ms later, ~4x a second forever */
+function arrange(){if(busy)return;busy=true;try{for(const k in M){try{M[k]()}catch(e){console.warn('Module layout '+k,e)}}}finally{busy=false;OBS.forEach(o=>{try{o.takeRecords()}catch(e){}})}}
+let tm=0;const soon=()=>{clearTimeout(tm);tm=setTimeout(arrange,(!!(window.GLCTC_SONG&&GLCTC_SONG.running&&GLCTC_SONG.running())||!!window.__glctcPlaying)?1500:120)};
+function boot(){arrange();['looperPanel','beatLabPanel','mine909Panel','sub01Panel','lee303Panel','s101Panel','galacticOnePanel','voxPanel','wsPanel'].forEach(id=>{const p=$(id);if(p){const o=new MutationObserver(soon);o.observe(p,{childList:true,subtree:true});OBS.push(o)}});
+ setInterval(()=>{if((!!(window.GLCTC_SONG&&GLCTC_SONG.running&&GLCTC_SONG.running())||!!window.__glctcPlaying))return;arrange();['bl','mine'].forEach(id=>KB[id]&&KB[id].paint())},3000)}
 if(document.readyState==='complete')setTimeout(boot,300);else window.addEventListener('load',()=>setTimeout(boot,300));
 setTimeout(arrange,50);
 window.GLCTC_KEYBEDS=KB;
@@ -18434,7 +18440,7 @@ function decorate(){try{
  /* timeline: the selected audio clip */
  const cn=$('clipName');if(cn&&!cn.parentElement.querySelector('.gsend'))cn.after(btn('⇢ SEND CLIP',async()=>{try{const s=window.__glctcSelClip&&__glctcSelClip();if(!s||!s.asset||!/audio|video/.test(s.asset.type||'audio')){say('Select an audio clip on the timeline first.');return}const b=await decodeAsset(s.asset);open(b?{buf:b,name:s.clip.name||s.asset.name}:null)}catch(e){say('Could not read that clip.')}}));
 }catch(e){console.warn('send decorate',e)}}
-function boot(){decorate();setInterval(decorate,1500)}
+function boot(){decorate();setInterval(()=>{if((!!(window.GLCTC_SONG&&GLCTC_SONG.running&&GLCTC_SONG.running())||!!window.__glctcPlaying))return;decorate()},1500)}   /* SMOOTH v1: SEND-button upkeep waits while a song plays */
 if(document.readyState==='complete')setTimeout(boot,800);else window.addEventListener('load',()=>setTimeout(boot,800));
 })();
 </script>

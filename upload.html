@@ -14178,6 +14178,35 @@ if (glctc1PlaylistAudio) {
 // Master Library in the order of the table (respecting shuffle).
 // -----------------------------------------------------
 // v58: which Master Library track comes next (respecting shuffle)
+// v64: same song? (id first, then catalogue no., then audio file)
+function glctc1SameTrack(a, b) {
+  if (!a || !b) return false;
+  const g = (t, k1, k2) => String(t[k1] != null && t[k1] !== "" ? t[k1] : (t[k2] != null ? t[k2] : ""));
+  const ia = g(a, "id", "id"), ib = g(b, "id", "id");
+  if (ia && ib) return ia === ib;
+  const ca = g(a, "id_cat_no", "ID Cat No"), cb = g(b, "id_cat_no", "ID Cat No");
+  if (ca && cb) return ca === cb;
+  const aa = g(a, "master_audio", "Master Audio"), ab = g(b, "master_audio", "Master Audio");
+  return !!aa && aa === ab;
+}
+
+// v64: the list Next / Previous / song-ended should follow.
+// A playlist, album or station only counts while the song that is actually
+// playing IS the song at the playlist position. If a song was started from
+// anywhere else (Master Library table, search, favourites...) a leftover
+// selected playlist must NOT hijack Next/Previous - the Master Library
+// takes over, continuing from the playing song.
+function glctc1PlayContext() {
+  const playlist = glctc1GetPlaylist();
+  if (!playlist || !Array.isArray(playlist.tracks) || !playlist.tracks.length) return null;
+  const cur = window.glctc1MasterTrack;
+  const i = Number(glctc1PlaylistTrackIndex);
+  if (!cur) return playlist;                       // nothing playing yet: use selected list
+  if (!Number.isInteger(i) || i < 0 || i >= playlist.tracks.length) return null;
+  return glctc1SameTrack(playlist.tracks[i], cur) ? playlist : null;
+}
+window.glctc1PlayContext = glctc1PlayContext;
+
 function glctc1LibraryNextTrack(direction) {
 
   if (typeof library === "undefined" || !Array.isArray(library) || !library.length) {
@@ -14193,7 +14222,7 @@ function glctc1LibraryNextTrack(direction) {
   const cur = window.glctc1MasterTrack;
 
   const at = cur
-    ? list.findIndex(t => String(t.id) === String(cur.id))
+    ? list.findIndex(t => glctc1SameTrack(t, cur))
     : -1;
 
   let next;
@@ -14231,7 +14260,7 @@ if (glctc1PlaylistPrev) {
     async function () {
 
       const playlist =
-        glctc1GetPlaylist();
+        glctc1PlayContext();   // v64
 
       if (
         !playlist ||
@@ -14431,7 +14460,7 @@ glctc1PlaylistAutoPlayOn = true;
 var glctc1NextPlan = null;
 
 function glctc1PlanKey() {
-  const playlist = glctc1GetPlaylist();
+  const playlist = glctc1PlayContext();
   if (playlist && Array.isArray(playlist.tracks) && playlist.tracks.length) {
     return "p|" + playlist.id + "|" + playlist.tracks.length + "|" +
       glctc1PlaylistTrackIndex + "|" + (glctc1PlaylistShuffleOn ? 1 : 0);
@@ -14442,7 +14471,7 @@ function glctc1PlanKey() {
 }
 
 function glctc1ComputeNextPlan() {
-  const playlist = glctc1GetPlaylist();
+  const playlist = glctc1PlayContext();
 
   // a playlist / station is playing
   if (playlist && Array.isArray(playlist.tracks) && playlist.tracks.length) {
@@ -14466,7 +14495,7 @@ function glctc1ComputeNextPlan() {
 // The planned next track (made once per song, so shuffle picks stay put)
 function glctc1GetNextPlan() {
   const key = glctc1PlanKey();
-  const playlist = glctc1GetPlaylist();
+  const playlist = glctc1PlayContext();
   if (
     !glctc1NextPlan ||
     glctc1NextPlan.key !== key ||
@@ -20705,6 +20734,7 @@ function lib(){try{return(typeof library!=="undefined"&&Array.isArray(library))?
 function shuffle(a){a=a.slice();for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var x=a[i];a[i]=a[j];a[j]=x}return a}
 function curTrack(){return window.glctc1MasterTrack||null}
 function plist(){try{return glctc1GetPlaylist()}catch(e){return null}}
+function ctxList(){try{return typeof glctc1PlayContext==="function"?glctc1PlayContext():glctc1GetPlaylist()}catch(e){return null}}
 function isStation(){try{return !!(glctc1SharedPlaylist&&glctc1SharedPlaylist.id===STATION)}catch(e){return false}}
 function personal(){var p=plist();return p&&!(glctc1SharedPlaylist&&glctc1SharedPlaylist===p)?p:null}
 function fmt(s){if(!isFinite(s)||s<0)s=0;s=Math.floor(s);return Math.floor(s/60)+":"+("0"+s%60).slice(-2)}
@@ -20767,7 +20797,7 @@ if(typeof window.playLibraryTrack==="function"){var _plt=window.playLibraryTrack
 var CUR=null,artUrl="";
 function setTheme(c){var col=c?c.c:"#38e8ff";root.style.setProperty("--ch",col);var m=$("gspMini");if(m)m.style.setProperty("--ch",col)}
 function sync(){
- var t=curTrack(),p=plist();CUR=t;
+ var t=curTrack(),p=ctxList();CUR=t;
  var hasSrc=!!audio.getAttribute("src");
  tt.textContent=t?titleOf(t):"Choose a track";ar.textContent=t?artistOf(t):"Tap any track, playlist or frequency to start";
  src.textContent=(p?(isStation()?"✦ ":"♫ ")+p.name:"♫ MASTER LIBRARY")+(p&&p.tracks?"  ·  "+(glctc1PlaylistTrackIndex+1)+" / "+p.tracks.length:"");
@@ -20925,7 +20955,7 @@ function trackLine(t,n,cur,onTap,right){var w=mk("div","li"+(cur?" cur":""));w.d
  var nn=mk("span","n",cur?"▶":String(n));nn.dataset.n=String(n);main.append(nn,dot,tx);if(right)main.append(mk("span","r",right));main.onclick=onTap;w.append(main);
  var A=mk("button","rb da","A"),B=mk("button","rb db","B"),M=mk("button","rb","⋯");A.title="Load to Deck A";B.title="Load to Deck B";M.title="More";
  A.onclick=function(){loadDeck("A",t)};B.onclick=function(){loadDeck("B",t)};M.onclick=function(){sheetFor(t)};w.append(A,B,M);return w}
-function renderNext(){var p=panes.next;p.replaceChildren();var pl=plist();
+function renderNext(){var p=panes.next;p.replaceChildren();var pl=ctxList();
  if(pl&&pl.tracks&&pl.tracks.length){var h=mk("div","ph");h.append(mk("b",null,(isStation()?"✦ ":"♫ ")+pl.name),mk("span",null,pl.tracks.length+" TRACKS"));p.append(h);
   var l=mk("div","list");pl.tracks.forEach(function(t,i){l.append(trackLine(t,i+1,i===glctc1PlaylistTrackIndex,function(){glctc1PlayPlaylistIndex(i).then(sync)}))});p.append(l);
   if(isStation()){var x=mk("button","ib","✕ STOP THIS LIST — BACK TO THE LIBRARY");x.type="button";x.style.marginTop="12px";x.onclick=function(){endStation();sync();renderNext()};p.append(x)}

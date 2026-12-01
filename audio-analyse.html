@@ -3207,6 +3207,25 @@ async function glctc1VarispeedBuffer(buffer, cents) {
 }
 const glctc1TunedBpm = (bpm, cents) => { const b = Number(bpm); return isFinite(b) && b > 0 ? Math.round(b * Math.pow(2, cents / 1200) * 10) / 10 : bpm; };
 
+/* GENRE RE-CHECK with the groove identifier (glctc1Groove).
+   Tuning moves the tempo a little, and a few genre borders ARE tempo borders (techno starts at 129,
+   tech house at 124). This re-runs the identifier's own house/techno rules at the tuned tempo, using the
+   groove features it already measured, so a tuned track can never keep a genre its new BPM no longer fits. */
+function glctc1GenreAtBpm(g, newBpm) {
+  const out = { name: g && g.name, changed: false, bpm: newBpm, why: (g && g.why) || "" };
+  const n = Number(newBpm), f = (g && g.features) || {};
+  if (!g || !g.name || !(Number(g.bpm) > 0) || !(n >= 112 && n <= 150)) return out;
+  if (!["HOUSE", "DEEP HOUSE", "TECH HOUSE", "SPIRITUAL TRIBAL HOUSE", "TECHNO"].includes(g.name)) return out;
+  const mid = f.midPerBeatT0 || 0, r = Math.round(n);   /* mid hits per beat does not change with speed */
+  let name, why;
+  if (n >= 129) { name = "TECHNO"; why = `kick on every beat at ${r} BPM (techno range 129–150)`; }
+  else if (mid >= 2.6 && n <= 128) { name = "SPIRITUAL TRIBAL HOUSE"; why = "kick on every beat, lots of mid percussion"; }
+  else if (n >= 124) { if (mid >= 1.5) { name = "HOUSE"; why = `kick on every beat at ${r} BPM with chords/claps (house)`; } else { name = "TECH HOUSE"; why = `kick on every beat at ${r} BPM, bass-led, few chords (tech house range 124–128)`; } }
+  else if (f.share && f.share.high < 0.03) { name = "DEEP HOUSE"; why = `kick on every beat at ${r} BPM, warm and dark (deep house range 115–124)`; }
+  else { name = "HOUSE"; why = `kick on every beat at ${r} BPM (house range 115–128)`; }
+  return { name, changed: name !== g.name, bpm: newBpm, why };
+}
+
 /* (old time-stretch re-tuner — kept for reference, no longer used: it smeared full mixes) */
 /* Re-tune a decoded AudioBuffer by `cents` (in a Web Worker so the page stays responsive). */
 function glctc1RetuneBuffer(buffer, cents) {
@@ -4199,16 +4218,41 @@ function currentTuningPlan() {
   return glctc1TuningPlan(latestAnalysis.tuning, hz);
 }
 
+/* the three result cards (frequency · chakra · planet) always change together with the Hz */
+function glctc1ShowFreqCards(f) {
+  if (!f) return;
+  document.getElementById("frequencyValue").textContent = f.frequency + " Hz";
+  document.getElementById("chakraValue").textContent = f.chakra;
+  document.getElementById("planetValue").textContent = f.planet;
+  const d = latestAnalysis && latestAnalysis.frequency;
+  document.getElementById("frequencyConfidence").textContent = d && d.frequency === f.frequency ? "~" + d.confidence + "% MATCH" : "CHOSEN TUNING";
+}
+
 function glctc1SetFreqFields(hz) {
   const f = GLCTC1_FREQUENCIES.find(x => x.frequency === Number(hz));
   if (!f) return;
   document.getElementById("libraryFrequency").value = f.frequency;
   document.getElementById("libraryChakra").value = f.chakra;
   document.getElementById("libraryPlanet").value = f.planet;
+  glctc1ShowFreqCards(f);
   highlightFrequency(f.frequency);
 }
 
+/* GENRE double-check: the groove identifier re-reads the genre at the BPM the track will really have after tuning */
+function glctc1RecheckGenreUpload() {
+  const a = latestAnalysis; if (!a || !a.genre) return;
+  const p = currentTuningPlan(), base = Number(a.genre.bpm);
+  const tuned = glctc1TuneChoice && p && p.apply && base > 0 ? glctc1TunedBpm(base, p.shift) : a.genre.bpm;
+  const r = glctc1GenreAtBpm(a.genre, tuned);
+  const gf = document.getElementById("libraryGenre"), prev = a.genreShown || a.genre.name;
+  document.getElementById("genreValue").textContent = r.name;
+  document.getElementById("genreConfidence").textContent = r.changed ? "RE-CHECKED AT " + Math.round(tuned) + " BPM" : "~" + a.genre.confidence + "% MATCH";
+  if (gf && (gf.value.trim() === "" || gf.value.trim() === prev)) gf.value = r.name;   /* never overwrites a genre the uploader typed */
+  a.genreShown = r.name;
+}
+
 function updateTuningPlanUI() {
+  glctc1RecheckGenreUpload();
   const wrap = document.getElementById("glctc1TuneOpts");
   const box = document.getElementById("glctc1TunePlan");
   if (!latestAnalysis) { wrap.innerHTML = ""; box.textContent = "Analyse the audio to see the tuning choices."; return; }
@@ -4254,7 +4298,7 @@ document.getElementById("glctc1TuneOpts").addEventListener("change", e => {
 document.getElementById("libraryFrequency").addEventListener("input", () => {
   const f = GLCTC1_FREQUENCIES.find(x => x.frequency === Number(document.getElementById("libraryFrequency").value));
   if (f) {
-    document.getElementById("libraryChakra").value = f.chakra; document.getElementById("libraryPlanet").value = f.planet; highlightFrequency(f.frequency);
+    document.getElementById("libraryChakra").value = f.chakra; document.getElementById("libraryPlanet").value = f.planet; glctc1ShowFreqCards(f); highlightFrequency(f.frequency);
     if (glctc1TuneChoice) glctc1TuneChoice = f.frequency;   /* a tuned track's Hz always matches its tuning */
   }
   updateTuningPlanUI();
@@ -4597,12 +4641,14 @@ async function uploadToMasterLibrary() {
         document.getElementById("libraryFrequency").value = f0.frequency;
         document.getElementById("libraryChakra").value = f0.chakra;
         document.getElementById("libraryPlanet").value = f0.planet;
+        glctc1ShowFreqCards(f0);
         highlightFrequency(f0.frequency);
       }
       /* clean tuning moves the tempo by the same tiny amount */
       if (p0 && p0.apply && glctc1TuneChoice) {
         const bf = document.getElementById("libraryBPM"); if (isFinite(Number(bf.value)) && Number(bf.value) > 0) bf.value = glctc1TunedBpm(latestAnalysis.bpm, p0.shift);
       }
+      glctc1RecheckGenreUpload();   /* genre double-checked at the final BPM before it is read below */
     }
 
     const title =
@@ -5882,14 +5928,33 @@ function setStatus(
       const col = colFor(k, raw), i = ch.findIndex(c => c.k === k);
       const want = f ? f[k] : null;
       if (!col || !want || same(raw[col], want)) { if (i >= 0) ch.splice(i, 1); continue; }
-      if (i >= 0) { ch[i].newV = want; ch[i].on = true; }
-      else ch.push({ k, label: k.toUpperCase(), col, oldV: raw[col], newV: want, on: true, why: `follows ${hz} Hz` });
+      const fcx = ch.find(c => c.k === "freq");   /* chakra + planet are ticked / unticked together with the frequency */
+      if (i >= 0) { ch[i].newV = want; if (fcx) ch[i].on = fcx.on; }
+      else ch.push({ k, label: k.toUpperCase(), col, oldV: raw[col], newV: want, on: fcx ? fcx.on : true, why: `follows ${hz} Hz` });
     }
   }
 
   /* Which sacred frequency will this track end up with, and how far must its audio move to sit on that grid? */
   /* t.pick: null = leave as is · a sacred Hz = tune to it · "orig" = put the original (untuned) audio back */
-  function refreshTune(ch, raw, scanFreq) {
+  /* GENRE double-check with the groove identifier: re-reads the genre at the BPM the track will have after tuning.
+     Same-family genres the artist wrote are kept; a real difference is proposed (ticked) with the identifier's reason. */
+  function syncGenre(ch, raw, scan) {
+    if (!scan || !scan.gchk || !scan.gobj || !scan.gobj.name) return;
+    const g = scan.gobj, gcol = colFor("genre", raw); if (!gcol) return;
+    const t = ch.find(c => c.k === "tune"), pickHz = t && typeof t.pick === "number" ? t.pick : 0;
+    const plan = pickHz && t.tuning ? glctc1TuningPlan(t.tuning, pickHz) : null, base = Number(g.bpm);
+    const tuned = plan && plan.apply && base > 0 ? glctc1TunedBpm(base, plan.shift) : base;
+    const r = glctc1GenreAtBpm(g, tuned);
+    const saved = raw[gcol], i = ch.findIndex(c => c.k === "genre");
+    const keep = !blank(saved) && family(saved) >= 0 && family(saved) === family(r.name);
+    if (keep || same(saved, r.name)) { if (i >= 0) ch.splice(i, 1); return; }
+    const sure = !r.changed && (g.confidence || 0) >= 75;
+    const why = r.changed ? `re-checked at the tuned ${Math.round(tuned)} BPM: ${g.name} → ${r.name} (${r.why}) — 🎧 listen first` : (g.why || "") + (sure ? "" : " — less certain, listen first");
+    if (i >= 0) { const was = ch[i].newV; Object.assign(ch[i], { newV: r.name, why, sure }); if (was !== r.name) ch[i].on = true; }
+    else ch.push({ k: "genre", label: "GENRE", col: gcol, oldV: saved, newV: r.name, on: true, why, sure });
+  }
+
+  function refreshTune(ch, raw, scanFreq, scan) {
     const t = ch.find(c => c.k === "tune");
     const pickHz = t && typeof t.pick === "number" ? t.pick : 0;
     const fcol = colFor("freq", raw);
@@ -5907,6 +5972,7 @@ function setStatus(
       const fc = ch.find(c => c.k === "freq"); fc.noop = same(raw[fcol], pickHz);
     }
     syncChakra(ch, raw, scanFreq);
+    syncGenre(ch, raw, scan);
     if (!t) return;
     t.opts = glctc1TuneOptions(t.tuning, scanFreq);
     t.on = !!t.pick;
@@ -5953,21 +6019,18 @@ function setStatus(
       add("freq", "FREQUENCY (Hz)", lock || f.frequency, true, lock ? `locked to ${lock} Hz (already tuned)` : `${f.frequency} Hz found (${f.confidence}%)`);
     }
     if (groups.includes("genre") && g.name) {
-      const gcol = colFor("genre", r.raw), saved = gcol ? r.raw[gcol] : "";
-      const fs = family(saved), fn = family(g.name);
-      if (!blank(saved) && fs >= 0 && fs === fn) { /* same family — keep the artist's own wording */ }
-      else { const sure = (g.confidence || 0) >= 75; add("genre", "GENRE", g.name, sure, (g.why || "") + (sure ? "" : " — less certain, listen first")); }
+      /* genre is decided by syncGenre() (groove identifier, re-checked at the tuned BPM) */
     }
     if (groups.includes("tune") && a.tuning) {
       const acol = colFor("audio", r.raw);
       if (!a.tuning.reliable) notes.push("Tuning left as is — the track is silent");
       else if (acol && !blank(r.raw[acol])) ch.push({ k: "tune", label: "TUNING", col: acol, oldV: r.raw[acol], newV: "", on: false, pick: null, tuning: a.tuning, special: true, retuned: wasRetuned(r.raw) });   /* optional — pick a tuning to tune */
     }
-    refreshTune(ch, r.raw, (a.frequency || {}).frequency);
     const fz = a.frequency || {};
     const tz = a.tuning || {};
     const scan = { tuneTxt: tz.reliable ? `${tz.rootName ? "root " + tz.rootName + " " + tz.rootHz + " Hz · " : ""}A≈${tz.refHz} Hz (${glctc1FmtCents(tz.cents)})${tz.confidence === "estimate" ? " · estimate" : ""}` : (a.tuning ? "silent" : ""), freqScan: fz.frequency, bpm: a.bpm, key: a.key, freq: fz.frequency, chakra: fz.chakra, planet: fz.planet, fconf: fz.confidence, fclear: fz.clear,
-                   genre: g.name, gwhy: g.why, gconf: g.confidence, bpmOk: g.bpmReliable };
+                   genre: g.name, gwhy: g.why, gconf: g.confidence, bpmOk: g.bpmReliable, gobj: g, gchk: groups.includes("genre") };
+    refreshTune(ch, r.raw, fz.frequency, scan);
     return { ch, notes, scan };
   }
 
@@ -5985,7 +6048,7 @@ function setStatus(
   const real = c => !c.noop;
   function render() {
     const body = $("ccBody");
-    CC.rows.forEach(x => refreshTune(x.ch, x.r.raw, x.scan && x.scan.freqScan));
+    CC.rows.forEach(x => refreshTune(x.ch, x.r.raw, x.scan && x.scan.freqScan, x.scan));
     const withCh = CC.rows.filter(x => x.ch.some(real) || x.error);
     const list = SHOW.mode === "all" ? CC.rows : withCh;
     $("ccShowAll").classList.toggle("lb-main", SHOW.mode === "all"); $("ccShowCh").classList.toggle("lb-main", SHOW.mode !== "all");
@@ -6037,7 +6100,7 @@ function setStatus(
     const x = CC.rows[+b.dataset.i], c = x.ch[+b.dataset.j];
     c.on = b.checked;
     /* chakra / planet are locked to the frequency — ticking either one ticks the frequency and vice versa */
-    if (c.k === "chakra" || c.k === "planet") { const fc = x.ch.find(z => z.k === "freq"); if (fc) fc.on = b.checked; }
+    if (c.k === "freq" || c.k === "chakra" || c.k === "planet") x.ch.forEach(z => { if (z.k === "freq" || z.k === "chakra" || z.k === "planet") z.on = b.checked; });
     render();
   });
   $("ccBody").addEventListener("click", e => {
@@ -6123,7 +6186,7 @@ function setStatus(
 
   $("ccSave").addEventListener("click", () => {
     if (CC.busy) return;
-    CC.rows.forEach(x => refreshTune(x.ch, x.r.raw, x.scan && x.scan.freqScan));
+    CC.rows.forEach(x => refreshTune(x.ch, x.r.raw, x.scan && x.scan.freqScan, x.scan));
     const list = CC.rows.filter(x => x.ch.some(live));
     if (!list.length) { status("Nothing ticked to save.", "error"); return; }
     const total = list.reduce((t, x) => t + x.ch.filter(live).length, 0);

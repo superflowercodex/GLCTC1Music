@@ -16622,6 +16622,7 @@ const st=(k,v)=>{try{if(v===undefined)return localStorage.getItem('glctc1.kb.'+k
 const KB={};let SEQ=0;
 const btn=(t,title)=>{const b=document.createElement('button');b.type='button';b.textContent=t;if(title)b.title=title;return b};
 function make(o){
+ {const _on=o.on;if(typeof _on==='function')o.on=function(k,m,v,g){try{window.GLCTC_MODREC&&GLCTC_MODREC.kb(o.id,m,v)}catch(e){}return _on.apply(this,arguments)}}   /* MODULE REC: report keyboard notes */
  const root=document.createElement('div');root.className='gkb';root.dataset.kb=o.id;
  const bar=document.createElement('div');bar.className='gkb-bar';const tt=document.createElement('b');tt.textContent=o.title||'KEYBOARD';
  const dn=btn('OCT −','Octave down'),lbl=document.createElement('span');lbl.className='gkb-lbl';const up=btn('OCT +','Octave up'),hold=btn('HOLD','Keys stay on after you let go · press a held key again to release it');
@@ -16691,7 +16692,7 @@ function scaled(r,swap,fn){const pd=Object.getOwnPropertyDescriptor(AudioParam.p
  const undo=[],P=(window.BaseAudioContext||window.AudioContext).prototype,ctxs=new Set();try{const c=GLCTC_WS.ac();if(c)ctxs.add(c)}catch(e){}
  Object.keys(fix).forEach(name=>{const tgts=[P];ctxs.forEach(c=>{if(Object.prototype.hasOwnProperty.call(c,name))tgts.push(c)});tgts.forEach(t=>{const o=t[name];t[name]=function(){const n=o.apply(this,arguments);try{fix[name](n)}catch(e){}return n};undo.push(()=>{t[name]=o})})});
  try{fn()}finally{undo.reverse().forEach(u=>u())}}
-function drumKey(id,on,k,m,v){const D=DRUMKB[id],S=DS[id],A=window[D.api];if(!A||!on)return;const t=undefined;/* each drum engine schedules on its own clock */
+function drumKey(id,on,k,m,v){const D=DRUMKB[id],S=DS[id],A=window[D.api];if(!A||!on)return;try{window.GLCTC_MODREC&&GLCTC_MODREC.hit(id,{pad:S.mode==='kit'?Math.max(0,m-36)%A.voices():S.pv,vel:v})}catch(e){}   /* MODULE REC */const t=undefined;/* each drum engine schedules on its own clock */
  if(S.mode==='kit'){A.trigger(Math.max(0,m-36)%A.voices(),v,t);return}
  const semi=m-60,r=Math.pow(2,semi/12),ub=D.user(S.pv);let swap=null;
  if(S.kp==='pitch'&&ub&&semi){const st=stretched(ub,semi);if(st)swap=b=>b===ub?st:null}
@@ -19665,6 +19666,160 @@ setTimeout(init,1500);
 })();
 </script>
 
+<script id="glctc1-modrec">
+/* GLCTC1 MODULE REC v1
+   A ● REC button on every module that has a step sequencer and no record of its own:
+   80LA8 · DIVINE09 · SUB-01 · 30LEE · 0010110 · GALACTIC ONE · GALACTIC VOX.
+   (PAD-64, the Looper and the Instrument Designer already have their own record buttons.)
+
+   How it works
+   - Arm REC: the module starts (if it is not already running) and listens.
+   - Every pad / key hit you play while the module runs is written into that module's own step grid at the
+     current step (nearest 1/16 or the module's own step rate), at the hit's velocity. Existing steps are kept
+     (overdub), so you can loop and layer.
+   - Hits come from: the module's own pads and keys, the module's keyboard (touch + PC keys), the Master Keyboard
+     (screen keys, PC keys, hardware MIDI) when that module is a target.
+   - Notes are written as the module's own step values (semitone offset from the root, scale degree for 0010110,
+     voice row for the drum machines). Timeline playback and sequencer playback are never recorded.
+   - ↶ UNDO TAKE removes everything the last take wrote.                                                          */
+(function(){
+'use strict';
+if(window.GLCTC_MODREC)return;
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const HUB=()=>window.GLCTC_HUB,CK=()=>window.GLCTC_CLOCK;
+const say=t=>{try{if(typeof toast==='function')toast(t)}catch(e){}};
+const vel=h=>clamp(+h.vel||.85,.2,1);
+const selIdx=(id,fb)=>{const e=$(id),n=e?parseInt(e.value,10):NaN;return Number.isFinite(n)?n:fb};
+const T={};const later=(k,fn,ms)=>{clearTimeout(T[k]);T[k]=setTimeout(()=>{try{fn()}catch(e){}},ms||250)};
+const dirty=()=>{try{if(typeof markDirty==='function')markDirty()}catch(e){}};
+
+/* ---------- where in the loop is the player right now ---------- */
+function beatNow(){const k=CK();if(!k)return 0;let lat=0;
+ try{const c=typeof audioCtx!=='undefined'?audioCtx:null;lat=clamp((c&&(c.outputLatency||c.baseLatency))||0,0,.15)}catch(e){}   /* you tap what you HEAR: take the output latency off */
+ return k.beatAt(Math.max(0,k.now()-lat))}
+function stepIx(len,rb){len=Math.max(1,len|0);return(((Math.round(beatNow()/(rb||.25)))%len)+len)%len}
+
+/* ---------- the pattern writers (one per module) ---------- */
+/* modules whose sequencer is only reachable as a copy (get / set) */
+function copyRec(o,h){
+ const P=o.get(),arr=o.steps(P);if(!arr||!arr.length)return;
+ const ix=stepIx(o.len(P,arr),o.rb?o.rb(P):.25);if(!arr[ix])return;
+ const old=JSON.parse(JSON.stringify(arr[ix]));
+ o.write(arr[ix],P,h);o.set(P);
+ return()=>{const Q=o.get(),a=o.steps(Q);if(a&&a[ix]){Object.assign(a[ix],old);o.set(Q)}}}
+const SC101={minor:[0,2,3,5,7,8,10],major:[0,2,4,5,7,9,11],phrygian:[0,1,3,5,7,8,10],dorian:[0,2,3,5,7,9,10],pentatonic:[0,3,5,7,10],chromatic:[0,1,2,3,4,5,6,7,8,9,10,11]};
+function degree(m,root,scaleName){const sc=SC101[scaleName]||SC101.minor;let rel=m-root;while(rel<0)rel+=12;while(rel>36)rel-=12;
+ let best=0,bd=1e9;for(let i=0;i<sc.length*4;i++){const p=Math.floor(i/sc.length)*12+sc[i%sc.length],d=Math.abs(p-rel);if(d<bd){bd=d;best=i}}return best}
+const fold=(r,lo,hi)=>{while(r>hi)r-=12;while(r<lo)r+=12;return r};
+const voiceOf=(h,n)=>h.pad!=null?((h.pad%n)+n)%n:Math.max(0,Math.round(h.midi)-36)%n;
+
+const A={};
+A.bl={name:'80LA8',stop:'blStop',
+ rec(h){const I=window.GLCTC_80LA8_INPUT,s=I&&I.state&&I.state();if(!s||!s.patterns)return;
+  const pi=clamp(selIdx('blPattern',s.activePattern||0),0,s.patterns.length-1),v=voiceOf(h,I.voices()),row=s.patterns[pi].steps[v];if(!row)return;
+  const ix=stepIx(row.length,.25),old=Object.assign({},row[ix]);
+  row[ix]={on:true,velocity:vel(h)};
+  const paint=()=>{const c=row[ix],b=document.querySelector('#blSteps .bl-step[data-voice="'+v+'"][data-step="'+ix+'"]');
+   if(b&&selIdx('blPattern',-1)===pi){b.classList.toggle('on',!!c.on);b.textContent=c.on?String(Math.round(c.velocity*100)):'·'}};
+  paint();later('bl',dirty);
+  return()=>{row[ix]=old;paint();later('bl',dirty)}}};
+A.mine={name:'DIVINE09',stop:'mine909Stop',
+ rec(h){const I=window.GLCTC_DIVINE09_INPUT,S=I&&I.state&&I.state();if(!S||!S.patterns)return;
+  const v=voiceOf(h,I.voices()),row=S.patterns[S.active]&&S.patterns[S.active][v];if(!row)return;
+  const ix=stepIx(Math.max(1,S.bars|0)*16,.25),c=row[ix];if(!c)return;const old=Object.assign({},c);
+  c.on=true;c.velocity=vel(h);c.accent=vel(h)>.95;
+  const paint=()=>{const b=$('mine909-step-'+v+'-'+ix);if(b){b.classList.toggle('on',!!c.on);b.classList.toggle('accent',!!c.accent)}};
+  const save=()=>later('mine',()=>{try{localStorage.setItem('glctc1_90mine_state',JSON.stringify(S))}catch(e){}});   /* the module's own save() */
+  paint();save();
+  return()=>{Object.assign(c,old);paint();save()}}};
+A.sub={name:'SUB-01',stop:'subStop',
+ rec:h=>{const PA=window.GLCTC_SUB_PATTERNS,SB=window.GLCTC_SUB;if(!PA||!SB)return;const act=(SB.state().active)||0;
+  return copyRec({get:()=>PA.get(),set:P=>PA.set(P),steps:P=>P.patterns[act],len:(P,a)=>a.length,
+   write:(s,P,h)=>{s.on=true;s.n=fold(Math.round(h.midi)-P.root,-12,12);s.v=vel(h)}},h)}};
+A.lee={name:'30LEE',stop:'lee303Stop',
+ rec:h=>{const PA=window.GLCTC_30LEE_PATTERNS,PR=window.GLCTC_30LEE_PRESET;if(!PA||!PR)return;
+  return copyRec({get:()=>{const P=PA.get();P.__act=PR.get().active||0;return P},set:P=>PA.set(P),steps:P=>P.patterns[P.__act],
+   len:(P,a)=>Math.max(1,Math.min(P.length||16,a.length)),
+   write:(s,P,h)=>{s.on=true;s.note=fold(Math.round(h.midi),24,60);s.velocity=vel(h)}},h)}};
+A.s101={name:'0010110',stop:'s101TransportStop',
+ rec:h=>{const PA=window.GLCTC_0010110_PATTERNS;if(!PA)return;
+  return copyRec({get:()=>PA.get(),set:P=>PA.set(P),steps:P=>P.steps,len:(P,a)=>Math.max(1,Math.min(P.len||16,a.length)),
+   write:(s,P,h)=>{s.on=true;s.note=degree(Math.round(h.midi),P.root,P.scale);s.velocity=vel(h);s.accent=vel(h)>.95}},h)}};
+A.go={name:'GALACTIC ONE',stop:'goStop',
+ rec:h=>{const G=window.GALACTIC_ONE;if(!G||!G.patterns)return;const sq=G.state().seq,cur=sq.cur||0,rb=[.5,.25,.125,1/3,1/6,1][sq.rate]||.25;
+  return copyRec({get:()=>G.patterns.get(),set:P=>G.patterns.set(P),steps:P=>P.pats[cur]&&P.pats[cur].steps,
+   len:(P,a)=>Math.max(1,Math.min(P.pats[cur].len||16,a.length)),rb:()=>rb,
+   write:(s,P,h)=>{const base=(P.oct+1)*12+P.root;s.on=1;s.n=fold(Math.round(h.midi)-base,-12,24);s.v=vel(h)}},h)}};
+A.vox={name:'GALACTIC VOX',stop:'voxStop',
+ rec:h=>{const V=window.GALACTIC_VOX;if(!V||!V.patterns)return;let rate;try{rate=V.projectState().Q.rate}catch(e){}const rb=[.5,.25,.125,1/3,1][rate]||.25;
+  return copyRec({get:()=>V.patterns.get(),set:P=>V.patterns.set(P),steps:P=>P.steps,len:(P,a)=>Math.max(1,Math.min(P.len||16,a.length)),rb:()=>rb,
+   write:(s,P,h)=>{const base=(P.oct+1)*12+P.root;s.on=1;s.n=fold(Math.round(h.midi)-base,-12,24);s.v=vel(h)}},h)}};
+
+/* ---------- arm / disarm / undo ---------- */
+const armed={},lastTake={},UI={};
+const running=id=>{try{const m=HUB().mods[id];return!!(m&&m.running&&m.running())}catch(e){return false}};
+function paint(id){const U=UI[id];if(!U)return;const a=armed[id],t=lastTake[id];
+ U.b.classList.toggle('mr-on',!!a);U.b.textContent=a?'■ REC · '+a.n:'● REC';
+ U.b.setAttribute('aria-pressed',a?'true':'false');
+ U.b.title=a?'Recording into the '+A[id].name+' step grid. Press to stop.':'Record the pads and keys you play into the '+A[id].name+' step grid (starts the module).';
+ U.u.hidden=!(t&&t.n>0)}
+function toggle(id,force){const on=force!=null?force:!armed[id];if(on===!!armed[id])return;
+ if(on){armed[id]=lastTake[id]={take:[],n:0,t:Date.now(),ran:false};
+  try{const H=HUB();if(!running(id)&&H&&H.startFrom)H.startFrom(id)}catch(e){}
+  say('● REC · '+A[id].name+' · play pads or keys while it runs')}
+ else{const t=armed[id];delete armed[id];if(t&&t.n)say('REC off · '+A[id].name+' · '+t.n+' hit'+(t.n===1?'':'s')+' recorded')}
+ paint(id)}
+function undo(id){const t=lastTake[id];if(!t)return;while(t.take.length){const u=t.take.pop();try{u()}catch(e){}}t.n=0;paint(id);say('Take undone · '+A[id].name)}
+
+/* ---------- a hit arrives ---------- */
+function hit(id,h){const a=armed[id],ad=A[id];if(!a||!ad||!running(id))return;
+ let u;try{u=ad.rec(h)}catch(e){console.warn('MODREC',id,e);return}
+ if(u){a.take.push(u);if(a.take.length>256)a.take.shift();a.n++;paint(id)}}
+
+/* master keyboard (screen keys, PC keys, hardware MIDI): the core calls GLCTC_SEQREC.mkOn once per note with the modules it played */
+function hookMaster(){const S=window.GLCTC_SEQREC;if(!S||S.__mr||typeof S.mkOn!=='function')return;const o=S.mkOn;
+ S.mkOn=function(midi,v,src,active){const r=o.apply(this,arguments);try{(active||[]).forEach(id=>{if(armed[id])hit(id,{midi,vel:v})})}catch(e){}return r};S.__mr=1}
+
+/* the module's own pads and keys */
+const idxOf=(el,sel)=>[...document.querySelectorAll(sel)].indexOf(el);
+document.addEventListener('pointerdown',e=>{
+ if(!e.isTrusted||!Object.keys(armed).length)return;const t=e.target;if(!t||!t.closest)return;let el;
+ if(armed.bl&&(el=t.closest('#blPads .bl-pad')))return hit('bl',{pad:idxOf(el,'#blPads .bl-pad'),vel:.92});
+ if(armed.sub&&(el=t.closest('#subKb .sb-w,#subKb .sb-b'))){const r=el.getBoundingClientRect();return hit('sub',{midi:+el.dataset.m,vel:clamp(.4+.6*(e.clientY-r.top)/Math.max(1,r.height),.3,1)})}
+ if(armed.lee&&(el=t.closest('.lee303-key')))return hit('lee',{midi:+el.dataset.n,vel:.8});
+ if(armed.s101&&(el=t.closest('.s101-key')))return hit('s101',{midi:+el.dataset.midi,vel:.85});
+ if(armed.go&&(el=t.closest('#goUpperKeys .pk,#goLowerKeys .pk')))return hit('go',{midi:+el.dataset.m,vel:.85});
+ if(armed.vox&&(el=t.closest('#voxKeys .pk')))return hit('vox',{midi:+el.dataset.m,vel:.85});
+},true);
+document.addEventListener('click',e=>{   /* DIVINE09 pads sound on release (click), so they are recorded on click */
+ if(!e.isTrusted||!armed.mine)return;const el=e.target.closest&&e.target.closest('#mine909Pads .mine909-pad');
+ if(el)hit('mine',{pad:idxOf(el,'#mine909Pads .mine909-pad'),vel:.9})},true);
+
+/* ---------- buttons ---------- */
+function mkBtn(id){const ad=A[id],stop=$(ad.stop);if(!stop||!stop.parentNode)return;if(UI[id]&&UI[id].b.isConnected)return;
+ const b=document.createElement('button');b.type='button';b.className='mr-rec';b.id='mrRec_'+id;
+ const u=document.createElement('button');u.type='button';u.className='mr-undo';u.id='mrUndo_'+id;u.textContent='↶ UNDO TAKE';u.hidden=true;u.title='Remove everything the last REC take wrote into the step grid';
+ b.onclick=()=>toggle(id);u.onclick=()=>undo(id);
+ stop.insertAdjacentElement('afterend',u);stop.insertAdjacentElement('afterend',b);UI[id]={b,u};paint(id)}
+function css(){if($('mrCss'))return;const s=document.createElement('style');s.id='mrCss';
+ s.textContent='.mr-rec{border-color:#7a2a38!important;color:#ff6b84!important;font-weight:900;letter-spacing:.08em}'
+ +'.mr-rec.mr-on{background:#ff4568!important;border-color:#ff4568!important;color:#fff!important;box-shadow:0 0 14px #ff456888;animation:mrp .9s ease-in-out infinite alternate}'
+ +'.mr-undo{font-size:.85em}.mr-undo[hidden]{display:none}@keyframes mrp{from{opacity:.65}to{opacity:1}}'
+ +'@media(prefers-reduced-motion:reduce){.mr-rec.mr-on{animation:none}}';
+ document.head.appendChild(s)}
+
+css();hookMaster();Object.keys(A).forEach(mkBtn);
+/* the modules finish building at different moments, and some rebuild their toolbars: keep the buttons in place, and release REC when a module stops */
+let tick=0;
+setInterval(()=>{
+ if(!(tick++%4)){hookMaster();Object.keys(A).forEach(mkBtn)}
+ Object.keys(armed).forEach(id=>{const a=armed[id];if(running(id))a.ran=true;else if(a.ran||Date.now()-a.t>8000)toggle(id,false)})},400);
+
+window.GLCTC_MODREC={hit,toggle,undo,armed:id=>!!armed[id],kb(id,m,v){   /* called by the keyboard layer for each module keyboard note (touch + PC keys) */
+ const mid=/^go/.test(id)?'go':id;if(mid==='bl'||mid==='mine'||mid==='lp')return;hit(mid,{midi:m,vel:v})}};
+})();
+</script>
 </body>
 </html>
 

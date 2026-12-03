@@ -4113,15 +4113,27 @@ function paintSongPattern(){
 function renderPads(){const root=$b('blPads');root.innerHTML='';names.forEach((n,i)=>{const b=h('button',{class:'bl-pad',title:'Tap '+n.name,style:{'--pad-color':n.color},onpointerdown:e=>{e.preventDefault();b.classList.add('hit');trigger(i,.92);if(i!==selectedVoice)selectVoice(i);setTimeout(()=>b.classList.remove('hit'),100)}});if(state.voices[i]&&state.voices[i].sampleData)b.classList.add('hassample');b.classList.toggle('selected',i===selectedVoice);b.append(h('strong',{text:n.name}),h('small',{text:`PAD ${String(i+1).padStart(2,'0')} · ${n.short}`}));root.append(b)})}
 function renderVoiceList(){const root=$b('blVoiceList');root.innerHTML='';names.forEach((n,i)=>{const b=h('button',{class:'bl-voice'+(i===selectedVoice?' active':''),onclick:()=>selectVoice(i)});b.append(h('span',{class:'bl-dot',style:{background:n.color,boxShadow:`0 0 8px ${n.color}66`}}),h('span',{text:n.name,style:{flex:'1'}}));const smp=h('span',{text:state.voices[i].sampleData?'♪':'',title:'Custom sample loaded',style:{color:'#3cf6ff',fontSize:'11px'}});const mute=h('span',{text:state.voices[i].mute?'M':'',style:{color:'#ff4568',fontSize:'10px'}});b.append(smp,mute);root.append(b)})}
 const fxDefs=[['volume','LEVEL',0,1.5,.01,'%'],['pan','PAN',-1,1,.01,''],['pitch','PITCH',-24,24,1,' st'],['decay','DECAY',.04,2.5,.01,' s'],['tone','TONE / FILTER',150,18000,50,' Hz'],['drive','OVERDRIVE',0,1,.01,'%'],['delay','DELAY SEND',0,1,.01,'%'],['reverb','REVERB SEND',0,1,.01,'%']];
+let kitPickKit='909';const KIT_DEFAULT_SOUND=[0,1,2,3,4,5,6,8,9,7,8,10];
+function openKitPicker(idx){const API=window.GLCTC_DIVINE09_KITS;if(!API)return toast('The DIVINE09 kits are not available.');document.querySelectorAll('.bl-kitov').forEach(e=>e.remove());
+ const nm=names[idx],kits=API.kits(),sounds=API.sounds(),ov=h('div',{class:'bl-kitov'}),card=h('div',{class:'bl-kitcard'}),kitSel=h('select',{class:'field'}),sndSel=h('select',{class:'field'}),msg=h('div',{class:'hint',text:'Pick a kit and a sound - it plays as you change them.'});
+ kits.forEach(k=>kitSel.append(h('option',{value:k.id,text:k.label})));sounds.forEach((x,i)=>sndSel.append(h('option',{value:String(i),text:x})));
+ kitSel.value=kits.some(k=>k.id===kitPickKit)?kitPickKit:kits[0].id;sndSel.value=String(KIT_DEFAULT_SOUND[idx]??0);
+ let busy=false;const esc=e=>{if(e.key==='Escape')close()},close=()=>{ov.remove();document.removeEventListener('keydown',esc)};
+ const get=async()=>{const k=kitSel.value,si=+sndSel.value;kitPickKit=k;const buf=await API.render(k,si);return{buf,label:(kits.find(x=>x.id===k)||{}).label||k,sound:sounds[si]}};
+ const play=async()=>{if(busy)return;busy=true;try{const r=await get();if(!r.buf){msg.textContent='That sound rendered silent.';return}const c=ensureAudio();if(c.state==='suspended')c.resume();const src=c.createBufferSource();src.buffer=r.buf;src.connect(window.GLCTC_BL_DEST?GLCTC_BL_DEST():c.destination);src.start();msg.textContent=r.label+' · '+r.sound+' - '+r.buf.duration.toFixed(2)+' s'}catch(e){console.warn(e);msg.textContent='Could not render that sound.'}busy=false};
+ const load=h('button',{class:'primary',text:'✓ LOAD INTO '+nm.name,onclick:async()=>{if(busy)return;busy=true;try{const r=await get();if(!r.buf){msg.textContent='That sound rendered silent.';busy=false;return}const file=new File([new Blob([audioBufferToWav(r.buf)],{type:'audio/wav'})],'KIT '+r.label+' · '+r.sound+'.wav',{type:'audio/wav'});close();busy=false;await loadSampleFor(idx,file)}catch(e){console.warn(e);msg.textContent='Could not load that sound.';busy=false}}});
+ kitSel.onchange=play;sndSel.onchange=play;
+ card.append(h('div',{class:'bl-kittitle',text:'KIT SOUND → '+nm.name}),h('label',{text:'KIT'}),kitSel,h('label',{text:'SOUND'}),sndSel,msg,h('div',{class:'bl-inline'},h('button',{text:'▶ PREVIEW',onclick:play}),load,h('button',{text:'CANCEL',onclick:close})),h('div',{class:'hint',text:'One drum from the DIVINE09 synth kits, loaded into this slot as a sample. Level, pan, pitch, tone, drive, delay and reverb still apply.'}));
+ ov.append(card);ov.onclick=e=>{if(e.target===ov)close()};document.addEventListener('keydown',esc);document.body.append(ov);play()}
 function buildFx(root,idx,compact){const v=state.voices[idx],n=names[idx];fxDefs.forEach(([k,label,min,max,step,unit])=>{const box=h('div',{class:'control'}),lab=h('label');lab.append(document.createTextNode(label+' '));const out=h('output',{text:formatFx(k,v[k],unit)});lab.append(out);const inp=h('input',{type:'range',min,max,step,value:v[k],'aria-label':label});inp.style.width='100%';inp.oninput=()=>{v[k]=+inp.value;out.textContent=formatFx(k,v[k],unit);if(k==='volume')out.textContent=Math.round(v[k]*100)+'%';save()};box.append(lab,inp);root.append(box)});
  const muteBtn=()=>h('button',{text:v.mute?'UNMUTE':'MUTE',onclick:()=>{v.mute=!v.mute;renderVoiceList();renderFxSelection();save()}}),soloBtn=()=>h('button',{text:v.solo?'SOLO ON':'SOLO',onclick:()=>{v.solo=!v.solo;renderVoiceList();renderFxSelection();save()}});
  const pick=()=>{const fi=document.createElement('input');fi.type='file';fi.accept='audio/*,.wav,.mp3,.ogg,.m4a,.flac,.aac';fi.onchange=()=>{const f=fi.files&&fi.files[0];if(f)loadSampleFor(idx,f)};fi.click()};
  if(compact){const box=h('div',{class:'control bl-fxfoot'}),row=h('div',{class:'bl-inline'}),kl=h('label',{text:'KEY LOCK',style:{display:'flex',gap:'4px',alignItems:'center',fontSize:'10px'}}),ck=h('input',{type:'checkbox'});ck.checked=!!v.keyLock;ck.onchange=()=>{v.keyLock=ck.checked;save()};kl.append(ck);
   const lb=h('button',{text:v.sampleData?'⟳ SAMPLE':'⤒ SAMPLE',title:v.sampleData?'Replace the loaded sample':'Load your own sound for this pad',onclick:pick}),cb=h('button',{class:'danger',text:'CLEAR',onclick:()=>clearSampleFor(idx)});cb.disabled=!v.sampleData;
-  row.append(muteBtn(),soloBtn(),kl,lb,cb);box.append(row);if(v.sampleData)box.append(h('div',{class:'hint',text:'♪ '+(v.sampleName||'sample')+' replaces the built-in '+n.name+' sound.'}));root.append(box);return}
+  const kb=h('button',{text:'◈ KIT',title:'Load a single drum sound from the DIVINE09 kits (909, 808, 606 ...)',onclick:()=>openKitPicker(idx)});row.append(muteBtn(),soloBtn(),kl,lb,kb,cb);box.append(row);if(v.sampleData)box.append(h('div',{class:'hint',text:'♪ '+(v.sampleName||'sample')+' replaces the built-in '+n.name+' sound.'}));root.append(box);return}
  const box=h('div',{class:'control'}),lab=h('label',{text:'KEY LOCK'}),check=h('input',{type:'checkbox'});check.checked=!!v.keyLock;check.onchange=()=>{v.keyLock=check.checked;save()};lab.append(check);box.append(lab,h('div',{class:'hint',text:'Keep tuning stable as tempo changes.'}));root.append(box);
  const mbox=h('div',{class:'control'}),ml=h('label',{text:'MUTE / SOLO'}),row=h('div',{class:'bl-inline'});row.append(muteBtn(),soloBtn());mbox.append(ml,row);root.append(mbox);
- const sbx=h('div',{class:'control'}),srow=h('div',{class:'bl-inline'});const lb=h('button',{class:'primary',text:v.sampleData?'⟳ REPLACE SAMPLE':'⤒ LOAD SAMPLE',onclick:pick}),cb=h('button',{class:'danger',text:'CLEAR',onclick:()=>clearSampleFor(idx)});cb.disabled=!v.sampleData;srow.append(lb,cb);sbx.append(h('label',{text:'SAMPLE'}),srow,h('div',{class:'hint',text:v.sampleData?('♪ '+(v.sampleName||'sample')+' — plays instead of the built-in '+n.name+' sound. Level, pan, pitch, tone, drive, delay and reverb still apply.'):'Load your own sound for this pad (WAV, MP3, OGG, M4A, FLAC).'}));root.append(sbx)}
+ const sbx=h('div',{class:'control'}),srow=h('div',{class:'bl-inline'});const lb=h('button',{class:'primary',text:v.sampleData?'⟳ REPLACE SAMPLE':'⤒ LOAD SAMPLE',onclick:pick}),cb=h('button',{class:'danger',text:'CLEAR',onclick:()=>clearSampleFor(idx)});cb.disabled=!v.sampleData;srow.append(lb,cb,h('button',{text:'◈ KIT SOUND',title:'Load a single drum sound from the DIVINE09 kits (909, 808, 606 ...)',onclick:()=>openKitPicker(idx)}));sbx.append(h('label',{text:'SAMPLE'}),srow,h('div',{class:'hint',text:v.sampleData?('♪ '+(v.sampleName||'sample')+' — plays instead of the built-in '+n.name+' sound. Level, pan, pitch, tone, drive, delay and reverb still apply.'):'Load your own sound for this pad (WAV, MP3, OGG, M4A, FLAC), or pick a single sound from the kits.'}));root.append(sbx)}
 function renderFxSelection(){const full=!!state.blFull,n=names[selectedVoice];$b('blVoiceTitle').textContent=full?'ALL SOUNDS · FULL VIEW':n.name+' · SOUND '+String(selectedVoice+1).padStart(2,'0');$b('blVoiceList').querySelectorAll('.bl-voice').forEach((b,i)=>b.classList.toggle('active',i===selectedVoice));
  const fb=$b('blViewFocus'),ff=$b('blViewFull');if(fb&&ff){fb.classList.toggle('active',!full);ff.classList.toggle('active',full);fb.onclick=()=>{if(!state.blFull)return;state.blFull=false;save();renderFxSelection()};ff.onclick=()=>{if(state.blFull)return;state.blFull=true;save();renderFxSelection()}}
  const root=$b('blFx');root.innerHTML='';root.classList.toggle('bl-isfull',full);if(root.parentElement)root.parentElement.classList.toggle('bl-full',full);
@@ -4281,6 +4293,16 @@ const _blRenderAll=renderAll;renderAll=function(){const r=_blRenderAll.apply(thi
   bus={context:c,master,comp,toneFilter,crusher,delay,feedback,delayWet,conv,revWet,shaper};updateFx();return bus
  }
  window.GLCTC_DIVINE09_INPUT={trigger:(i,v=.85,when)=>voice(((i%names.length)+names.length)%names.length,v,when),state:()=>S,voices:()=>names.length,selectSongPattern(p){if(!S.patterns[p]||S.active===p)return;S.active=p;$('mine909Pattern').value=String(p);requestAnimationFrame(paintPattern)}};
+ /* KIT SOUNDS: render ONE drum from ANY synthesised kit (909 / 808 / 606 ...) to an AudioBuffer, off-line - used by 80LA8 "KIT SOUND". The pre-cut Genuine hits are not offered. */
+ window.GLCTC_DIVINE09_KITS={
+  kits:()=>{try{const o=[...$('d09Kit').options].filter(x=>x.value!=='genuine').map(x=>({id:x.value,label:x.textContent}));if(o.length)return o}catch(e){}return kitNames.filter(k=>k!=='genuine').map(k=>({id:k,label:k.toUpperCase()}))},
+  sounds:()=>synthNames.slice(),
+  render:async(kit,v)=>{const OC=window.OfflineAudioContext||window.webkitOfflineAudioContext,sr=ctx().sampleRate||44100,secs=[1.5,.9,.8,.35,1.1,1,1,1,.4,2.4,2.7][v]||1.5,off=new OC(1,Math.ceil(sr*secs),sr);
+   voice(v,.9,0,{ctx:off,kit:kit==='genuine'?'909':kit,dest:off.destination});
+   const r=await off.startRendering(),d=r.getChannelData(0);let end=d.length-1,pk=0;for(let k=0;k<d.length;k++){const a=Math.abs(d[k]);if(a>pk)pk=a}
+   if(pk<1e-4)return null;while(end>0&&Math.abs(d[end])<.0008)end--;const n=Math.min(d.length,end+Math.ceil(sr*.03)),out=ctx().createBuffer(1,n,sr),o=out.getChannelData(0),g=.85/pk,fade=Math.min(n,Math.ceil(sr*.03));
+   for(let k=0;k<n;k++){o[k]=d[k]*g*(k>n-fade?(n-k)/fade:1)}return out}
+ };
  window.GLCTC_DIVINE09_PRESET={get:()=>JSON.parse(JSON.stringify(S)),set:d=>{if(!d||!Array.isArray(d.patterns))throw Error('Invalid DIVINE09 preset');const old=S;S={...S,...JSON.parse(JSON.stringify(d)),patterns:old.patterns,active:old.active,bars:old.bars,editBar:old.editBar};save();updateFx();render();return true}};
  window.GLCTC_DIVINE09_PATTERNS={get:()=>JSON.parse(JSON.stringify({patterns:S.patterns,bars:S.bars,swing:S.swing})),set:d=>{if(!d||!Array.isArray(d.patterns))return false;d.patterns.forEach((p,i)=>{if(!S.patterns[i]||!Array.isArray(p))return;S.patterns[i]=S.patterns[i].map((row,v)=>Array.from({length:MAX},(_,k)=>{const c=(p[v]&&p[v][k])||{};return{on:!!c.on,accent:!!c.accent,velocity:Number.isFinite(c.velocity)?c.velocity:.8}}))});if(d.bars)S.bars=Math.max(1,Math.min(8,d.bars|0));if(Number.isFinite(d.swing))S.swing=Math.max(0,Math.min(.6,d.swing));save();render();return true}};
  function updateFx(){if(!bus)return;const c=ctx(),k=1+S.drive*10;bus.shaper.curve=satCurve(k);bus.revWet.gain.setTargetAtTime(S.room,c.currentTime,.02);bus.toneFilter.frequency.setTargetAtTime(350+Math.pow(S.filter??1,2)*17650,c.currentTime,.025);const bpm=GLCTC_CLOCK.bpm;bus.delay.delayTime.setTargetAtTime(Math.min(1.4,60/bpm*.75),c.currentTime,.02);const steps=Math.max(2,Math.round(2+(S.bitcrush??0)*126)),crush=new Float32Array(2048);for(let i=0;i<crush.length;i++){const x=i*2/(crush.length-1)-1;crush[i]=(S.bitcrush??0)<.01?x:Math.round(((x+1)/2)*(steps-1))/(steps-1)*2-1}bus.crusher.curve=crush}
@@ -4340,16 +4362,16 @@ const _blRenderAll=renderAll;renderAll=function(){const r=_blRenderAll.apply(thi
   }
   return genuineBuffers.get(v);
  }
- function voice(v,vel=.8,when){
-  try{if(window.GLCTC_HUMAN9)vel=Math.max(.02,Math.min(1,vel*GLCTC_HUMAN9(v)))}catch(e){}   /* v160 */
-  const c=ctx(),t=Math.max((when??0)+(when!=null&&window.GLCTC_FEEL?GLCTC_FEEL(GLCTC_ROLE09(v),vel):0),c.currentTime+GLCTC_LEAD()),b=getBus(c),ch0=S.channels[v]||{level:1,pan:0,tone:0,delay:0,reverb:0};
-  const MK=(window.__glctcMachine&&window.GLCTC_SONG&&GLCTC_SONG.running&&GLCTC_SONG.running())?window.__glctcMachine:null;
+ function voice(v,vel=.8,when,opt){
+  try{if(!opt&&window.GLCTC_HUMAN9)vel=Math.max(.02,Math.min(1,vel*GLCTC_HUMAN9(v)))}catch(e){}   /* v160 */
+  const c=opt?opt.ctx:ctx(),t=opt?.002:Math.max((when??0)+(when!=null&&window.GLCTC_FEEL?GLCTC_FEEL(GLCTC_ROLE09(v),vel):0),c.currentTime+GLCTC_LEAD()),b=opt?null:getBus(c),ch0=opt?{level:1,pan:0,tone:0,delay:0,reverb:0}:(S.channels[v]||{level:1,pan:0,tone:0,delay:0,reverb:0});
+  const MK=(!opt&&window.__glctcMachine&&window.GLCTC_SONG&&GLCTC_SONG.running&&GLCTC_SONG.running())?window.__glctcMachine:null;
   if(MK&&((S.bitcrush||0)>0||(S.filter??1)<1||S.drive>.2||S.room>.15)){S.bitcrush=0;S.filter=1;S.drive=Math.min(S.drive,.12);S.room=Math.min(S.room,.12);try{updateFx()}catch(e){}}
   const ch=MK&&v<=4?{...ch0,tone:Math.max(0,ch0.tone||0),level:Math.max(v<=2?.9:.6,ch0.level==null?1:ch0.level),delay:v<=2?0:(ch0.delay||0),pan:v<=2?0:(ch0.pan||0)}:ch0;   /* v131 */
-  const out=c.createGain(),ck=c.createGain(),X=chStrip(c,b,v,ch);
-  out.gain.value=Math.max(0,S.level*ch.level*vel*(window.GLCTC_PUNCH&&GLCTC_PUNCH.genre()?GLCTC_PUNCH.d9(v,MK):1));   /* v144/v146: snare-clap lift, hats-cymbals trim in songs */   /* v144: snare / clap lift */
-  out.connect(ck);ck.connect(X.in);
-  if (S.kit === 'genuine' && genuinePCM[v] && (S.profiles[v] || 'kit') === 'kit') {
+  const out=c.createGain(),ck=c.createGain(),X=opt?null:chStrip(c,b,v,ch);
+  out.gain.value=opt?vel:Math.max(0,S.level*ch.level*vel*(window.GLCTC_PUNCH&&GLCTC_PUNCH.genre()?GLCTC_PUNCH.d9(v,MK):1));   /* v144/v146: snare-clap lift, hats-cymbals trim in songs */   /* v144: snare / clap lift */
+  out.connect(ck);ck.connect(opt?opt.dest:X.in);
+  if (!opt && S.kit === 'genuine' && genuinePCM[v] && (S.profiles[v] || 'kit') === 'kit') {
    const hit = c.createBufferSource();
    hit.buffer = genuineHit(c, v);
    hit.connect(out);
@@ -4359,7 +4381,7 @@ const _blRenderAll=renderAll;renderAll=function(){const r=_blRenderAll.apply(thi
    return;
   }
   let endAt=t+.08;
-  const kitN=MK&&v<=4?MK:S.kit,chosen=MK&&v<=4?'kit':(S.profiles[v]||'kit'),profile=chosen==='kit'?(kitProfile[kitN]||'909'):chosen;
+  const kitN=MK&&v<=4?MK:(opt?opt.kit:S.kit),chosen=MK&&v<=4||opt?'kit':(S.profiles[v]||'kit'),profile=chosen==='kit'?(kitProfile[kitN]||'909'):chosen;
   const kc=kitChar[kitN]||kitChar[909];let p=PR[profile]||PR['909'];
   if(MK&&v===1&&typeof blSnap==='function')p=Object.assign({},p,{sf:blSnap(p.sf*kc.f,150,290)/kc.f});
   if(MK&&v===0&&typeof blKickHz==='function'){let kh=blKickHz(1);if(MK!=='808'&&kh<45)kh*=1.4983;p=Object.assign({},p,{kf:kh/Math.pow(kc.f,.6)})}   /* kick on the key root (909) or its fifth; 808 booms on the root */
@@ -4383,7 +4405,7 @@ const _blRenderAll=renderAll;renderAll=function(){const r=_blRenderAll.apply(thi
     if(p.kc>0){ns(.014,1*p.kc*br*kc.b,'bandpass',3200*kc.b,0,.9,.0004);osc(900*kc.f,'triangle',.01,.15*p.kc*br,200,.004,.0003)}
     if(p.kn)ns(.2,.6*p.kn,'lowpass',2200,0,.7);
     if(p.kb){osc(f1*3.3,'sine',.075,p.kb*br,f1*1.45,.012,.0006,body);osc(f1*8,'triangle',.032,p.kb*.45*br,f1*3,.008,.0004,body);ns(.024,.55*p.kb*br,'bandpass',1700*kc.b,0,1.1,.0005)}   /* v144: knock (90-600 Hz) + beater so the kick reads on small speakers */
-    if(window.GLCTC_PUNCH)try{GLCTC_PUNCH.duck(t,vel,dur)}catch(e){}
+    if(!opt&&window.GLCTC_PUNCH)try{GLCTC_PUNCH.duck(t,vel,dur)}catch(e){}
     if(p.mt){osc(f1*7.3,'square',.05,.1,f1*5,.02,.0005);ns(.04,.9,'bandpass',4200,0,2)}
     break}
    case 1:{ // SNARE: two pitch-dropping shell tones + body noise + snap + transient crack
@@ -4426,7 +4448,7 @@ const _blRenderAll=renderAll;renderAll=function(){const r=_blRenderAll.apply(thi
     break}
   }
   const relMs=v>=11?voiceTailMs:Math.max(120,(endAt-c.currentTime)*1000+150);
-  GLCTC_AT(c,v>=11?c.currentTime+voiceTailMs/1000:endAt,()=>{[out,ck].forEach(n=>{try{n.disconnect()}catch(e){}})},relMs)   /* v144 */
+  if(!opt)GLCTC_AT(c,v>=11?c.currentTime+voiceTailMs/1000:endAt,()=>{[out,ck].forEach(n=>{try{n.disconnect()}catch(e){}})},relMs)   /* v144 */
  }
  function paintPattern(){
   const rows=current();
@@ -16167,6 +16189,11 @@ if(document.readyState==='complete')addTile();else window.addEventListener('load
 #blFx .bl-fxcard .kz-k i{top:4px;width:4px;left:calc(50% - 2px);height:13px;transform-origin:50% 19px}
 #blFx .bl-fxcard .kz-n{font-size:8px;letter-spacing:.06em}#blFx .bl-fxcard .kz-cell>label>output{font-size:10px!important}
 .bl-fxfoot .bl-inline{flex-wrap:wrap;gap:6px}.bl-fxfoot button{padding:5px 8px;font-size:10px}
+.bl-kitov{position:fixed;inset:0;z-index:100000;background:#000b;display:flex;align-items:center;justify-content:center;padding:14px}
+.bl-kitcard{width:min(420px,100%);display:grid;gap:8px;padding:16px;background:#0b0e13;border:1px solid #3a4557;border-top:3px solid #ff9a3d;border-radius:12px;box-shadow:0 12px 40px #000c}
+.bl-kitcard label{font-size:10px;letter-spacing:.12em;font-weight:800;color:#a9dfff}.bl-kitcard select{width:100%;max-width:none;padding:9px}
+.bl-kittitle{font-size:15px;font-weight:900;letter-spacing:.12em;color:#ffd9a8}
+.bl-kitcard .bl-inline{display:flex;flex-wrap:wrap;gap:6px}
 /* DIVINE09 · big drum pads under the four extra sample slots */
 .d09-padsec{margin:12px 10px 6px!important;padding:0!important;max-width:calc(100% - 20px)}
 .d09-padsec .mine909-subtitle{margin:0 0 8px}

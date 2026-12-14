@@ -8175,7 +8175,7 @@ function applyLimiter(){const c=audioCtx,l=c&&c._lim;if(!l)return;let T,R;if(ST.
  function scHistoryPush(l,r){const h=HISTORY;if(!h.left)return;const cap=h.left.length;for(let i=0;i<l.length;i++){h.left[h.pos]=l[i];h.right[h.pos]=r[i];h.pos=(h.pos+1)%cap}h.count=Math.min(cap,h.count+l.length)}
  async function scHistory(c){const h=HISTORY;if(h.c===c)return;const gen=++h.generation;try{h.node?.disconnect();h.sink?.disconnect()}catch(e){}h.c=c;h.ready=false;h.error='';h.left=new Float32Array(Math.ceil(c.sampleRate*120));h.right=new Float32Array(h.left.length);h.pos=0;h.count=0;h.sink=c.createGain();h.sink.gain.value=0;h.sink.connect(c.destination);
   try{if(!c.audioWorklet)throw Error('AudioWorklet unavailable');const code=`class History extends AudioWorkletProcessor{constructor(){super();this.l=new Float32Array(2048);this.r=new Float32Array(2048);this.p=0}process(inputs){const a=inputs[0];if(a&&a[0]){const l=a[0],r=a[1]||l;for(let i=0;i<l.length;i++){this.l[this.p]=l[i];this.r[this.p++]=r[i];if(this.p===2048){this.port.postMessage([this.l,this.r],[this.l.buffer,this.r.buffer]);this.l=new Float32Array(2048);this.r=new Float32Array(2048);this.p=0}}}return true}}registerProcessor('glctc-history',History)`;const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));try{await c.audioWorklet.addModule(url)}finally{URL.revokeObjectURL(url)}if(gen!==h.generation)return;h.node=new AudioWorkletNode(c,'glctc-history',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2]});h.node.port.onmessage=e=>{if(gen===h.generation)scHistoryPush(e.data[0],e.data[1])}}
-  catch(e){if(gen!==h.generation)return;h.error='Audio history needs AudioWorklet (not available in this preview)';return}   /* v102: no ScriptProcessor fallback - it ties the audio thread to the busy page and causes robotic dropouts */
+  catch(e){if(gen!==h.generation)return;if(window.__mcMakePoller){try{h.node=null;window.__mcMakePoller(c,c._fin,(l,r)=>{if(gen===h.generation)scHistoryPush(l,r)});h.ready=true;h.error='';return}catch(_){}}h.error='Audio history needs AudioWorklet (not available in this preview)';return}   /* v102: no ScriptProcessor fallback - it ties the audio thread to the busy page and causes robotic dropouts */
   c._fin.connect(h.node);h.node.connect(h.sink);h.ready=true;
  }
  window.GLCTC_RECENT=sec=>{const h=HISTORY;if(!h.ready||!h.count||!h.c)return null;const n=Math.min(h.count,Math.round(sec*h.c.sampleRate)),b=h.c.createBuffer(2,n,h.c.sampleRate),a=(h.pos-n+h.left.length)%h.left.length;for(let ch=0;ch<2;ch++){const src=ch?h.right:h.left,d=b.getChannelData(ch),len=Math.min(n,src.length-a);d.set(src.subarray(a,a+len));if(len<n)d.set(src.subarray(0,n-len),len)}return b};   /* v109 */
@@ -8219,7 +8219,7 @@ function applyLimiter(){const c=audioCtx,l=c&&c._lim;if(!l)return;let T,R;if(ST.
   const db=SC.pk>0?20*Math.log10(SC.pk):-90;x.font='800 '+(11*dpr)+'px ui-monospace,Menlo,Consolas,monospace';x.fillStyle=SC.pk>=.99?'#ff4457':'#9a9cab';x.textAlign='right';x.fillText((db>-80?db.toFixed(1):'-∞')+' dB PEAK',w-10*dpr,h-16*dpr);x.textAlign='left';
  }
  (function scLoop(now){requestAnimationFrame(scLoop);if(document.hidden)return;if(now-(SC._rt||0)<23)return;SC._rt=now;
-  try{const rec=!!REC.on;if(rec&&!SC.wasRec){SC.recStart=SC.cols.length;SC.take=null;SC.tp=null;SC.mode='live';scStopTake();scBtns()}else if(!rec&&SC.wasRec){scBtns()}SC.wasRec=rec;
+  try{if(window.__mcPoll)window.__mcPoll();const rec=!!REC.on;if(rec&&!SC.wasRec){SC.recStart=SC.cols.length;SC.take=null;SC.tp=null;SC.mode='live';scStopTake();scBtns()}else if(!rec&&SC.wasRec){scBtns()}SC.wasRec=rec;
   const o={mn:0,mx:0};if(rec&&REC.takes&&REC.takes.length)REC.takes.forEach(t=>scRead(t.an,o));else scRead(scAn(),o);SC.pk=Math.max(Math.abs(o.mn),Math.abs(o.mx));SC.amn=Math.min(SC.amn,o.mn);SC.amx=Math.max(SC.amx,o.mx);
   if(!SC.last||now-SC.last>1500)SC.last=now;let cg=0;while(now-SC.last>=SC.ms&&cg++<60){SC.cols.push([SC.amn,SC.amx]);SC.last+=SC.ms}SC.amn=0;SC.amx=0;if(!rec&&SC.cols.length>6000)SC.cols.splice(0,SC.cols.length-3000)
   scDraw(now)}catch(e){}})(0);
@@ -8646,6 +8646,12 @@ function glctcBeatGrid(mono, sr, hint){
    (L.tracks||[]).forEach(o=>out.push({key:o.key,label:String(o.label).replace(/^RESAMPLE · /,''),grp:'MIXER CHANNELS · TRACKS'}));
    MC.feeds=out}catch(e){}return MC.feeds}
  /* ---- per-feed audio history (the master feed reuses the console's own 2-minute HISTORY) ---- */
+ /* fallback capture: when AudioWorklet is blocked (some phone previews / in-app browsers), poll two long analysers
+    every frame and append exactly the new samples. Keeps the tape working everywhere. */
+ window.__mcPollers=window.__mcPollers||[];
+ window.__mcMakePoller=(c,src,push)=>{const N=32768,sp=c.createChannelSplitter(2),aL=c.createAnalyser(),aR=c.createAnalyser();aL.fftSize=N;aR.fftSize=N;aL.smoothingTimeConstant=0;aR.smoothingTimeConstant=0;src.connect(sp);sp.connect(aL,0);sp.connect(aR,1);
+  const P={c,aL,aR,bl:new Float32Array(N),br:new Float32Array(N),t:c.currentTime,push,src,sp,dead:false};window.__mcPollers.push(P);return P};
+ window.__mcPoll=()=>{const L=window.__mcPollers;for(let i=L.length-1;i>=0;i--){const P=L[i];if(P.dead||P.c.state==='closed'){L.splice(i,1);continue}const now=P.c.currentTime;let n=Math.round((now-P.t)*P.c.sampleRate);if(n<=0)continue;P.t=now;n=Math.min(n,32768);P.aL.getFloatTimeDomainData(P.bl);P.aR.getFloatTimeDomainData(P.br);P.push(P.bl.slice(32768-n),P.br.slice(32768-n))}};
  const MC_REG=new WeakMap();
  function mcReg(c){if(MC_REG.has(c))return MC_REG.get(c);let p;
   if(!c.audioWorklet)p=Promise.reject(Error('AudioWorklet unavailable'));
@@ -8653,14 +8659,14 @@ function glctcBeatGrid(mono, sr, hint){
    const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));p=c.audioWorklet.addModule(url);p.then(()=>URL.revokeObjectURL(url),()=>URL.revokeObjectURL(url))}
   p.catch(()=>{});MC_REG.set(c,p);return p}
  function mcPush(t,l,r){const cap=t.left.length;for(let i=0;i<l.length;i++){t.left[t.pos]=l[i];t.right[t.pos]=r[i];t.pos=(t.pos+1)%cap}t.count=Math.min(cap,t.count+l.length)}
- function mcTapDrop(t){try{if(t.src&&t.node)t.src.disconnect(t.node)}catch(e){}try{t.node&&t.node.disconnect()}catch(e){}try{t.sink&&t.sink.disconnect()}catch(e){}if(MC.taps.get(t.key)===t)MC.taps.delete(t.key)}
+ function mcTapDrop(t){if(t.poller){t.poller.dead=true;try{t.poller.src.disconnect(t.poller.sp)}catch(e){}}try{if(t.src&&t.node)t.src.disconnect(t.node)}catch(e){}try{t.node&&t.node.disconnect()}catch(e){}try{t.sink&&t.sink.disconnect()}catch(e){}if(MC.taps.get(t.key)===t)MC.taps.delete(t.key)}
  function mcTapPrune(){const used=new Set(MC.lanes.map(l=>l.key));for(const [k,t] of [...MC.taps]){if(MC.taps.size<=MC_MAX)break;if(!used.has(k))mcTapDrop(t)}}
  function mcTap(key){if(key==='master')return null;let t=MC.taps.get(key);const c=mcCtx();if(!c)return t||null;
   if(!t||t.c!==c){if(t)mcTapDrop(t);const n=Math.ceil(c.sampleRate*MC_TAPSEC);t={key,c,node:null,sink:null,src:null,left:new Float32Array(n),right:new Float32Array(n),pos:0,count:0,ready:false,busy:false,err:'',last:0};MC.taps.set(key,t);mcTapPrune()}
   if(!t.ready&&!t.busy&&performance.now()-t.last>900){t.last=performance.now();t.busy=true;
    mcReg(c).then(()=>{t.busy=false;if(MC.taps.get(key)!==t||t.ready)return;const s=mcSrc(key);if(!s||!s.node){t.err='WAITING FOR THIS FEED · PLAY THAT MODULE OR TRACK ONCE';return}
     try{t.node=new AudioWorkletNode(c,'glctc-lanetap',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2]});t.sink=c.createGain();t.sink.gain.value=0;t.node.connect(t.sink);t.sink.connect(c.destination);t.node.port.onmessage=e=>mcPush(t,e.data[0],e.data[1]);t.src=s.node;s.node.connect(t.node);t.ready=true;t.err=''}catch(e){t.err='COULD NOT CONNECT THIS FEED'}},
-   ()=>{t.busy=false;t.err='LIVE FEEDS NEED AUDIOWORKLET (CHROME · EDGE · SAFARI)'})}
+   ()=>{t.busy=false;if(MC.taps.get(key)!==t||t.ready)return;const s=mcSrc(key);if(!s||!s.node){t.err='WAITING FOR THIS FEED · PLAY THAT MODULE OR TRACK ONCE';return}try{t.poller=window.__mcMakePoller(c,s.node,(l,r)=>mcPush(t,l,r));t.ready=true;t.err=''}catch(e){t.err='COULD NOT CONNECT THIS FEED'}})}
   return t}
  function mcHist(key){if(key==='master'){const h=HISTORY;return h.ready&&h.left&&h.c?{left:h.left,right:h.right,pos:h.pos,count:h.count,sr:h.c.sampleRate,err:''}:{count:0,err:h.error||'START THE AUDIO ENGINE · PLAY SOMETHING'}}
   const t=mcTap(key);if(!t)return{count:0,err:'START THE AUDIO ENGINE · PLAY SOMETHING'};return t.ready?{left:t.left,right:t.right,pos:t.pos,count:t.count,sr:t.c.sampleRate,err:''}:{count:0,err:t.err||'CONNECTING FEED…'}}
@@ -8683,14 +8689,14 @@ function glctcBeatGrid(mono, sr, hint){
   const L=mcNewLane(f.key);MC.lanes.push(L);try{mcTap(L.key)}catch(e){}mcFill(L);mcSave();mcRows()}
  function mcDelLane(L){if(MC.lanes.length<2){toast('The tape needs at least one track.');return}const i=MC.lanes.indexOf(L);scStopTake();MC.lanes.splice(i,1);MC.lanes.forEach((l,k)=>l.col=MC_COLS[k%MC_COLS.length]);if(MC.act>=MC.lanes.length||MC.act===i)MC.act=0;else if(MC.act>i)MC.act--;if(SC.mode==='take'&&MC.has)mcSetLane(MC.act);mcTapPrune();mcSave();mcRows()}
  /* ---- snapshot ---- */
- function mcSnap(){if(REC.on||REC.counting){toast('Stop the recording first.');return false}const c=mcCtx();if(!c){toast('Start the audio engine first (press play anywhere), then take a snapshot.');return false}
+ function mcSnap(){if(REC.on||REC.counting){toast('Stop the recording first.');return false}let c=mcCtx();if(!c){try{c=ensureBuses()}catch(e){c=null}}if(!c){toast('Audio could not start on this device.');return false}
   const multi=MC.lanes.some(l=>l.key!=='master'),secs=Math.min(scHistorySeconds(),multi?MC_TAPSEC:120),need=Math.round(secs*c.sampleRate),hs=MC.lanes.map(l=>mcHist(l.key));
-  if(!hs.some(h=>h.count)){toast(hs.map(h=>h.err).find(Boolean)||'Nothing on the feeds yet · play some audio first.');return false}
+  if(!hs.some(h=>h.count)){const m=hs.map(h=>h.err).find(Boolean);mcSay('NOTHING CAPTURED YET · PRESS LIVE WAV, PLAY SOME AUDIO, THEN SNAPSHOT WAV'+(m?' · '+m:''))}
   let got=need;scStopTake();MC.recLanes=null;
   MC.lanes.forEach((l,i)=>{l.buf=mcCopy(hs[i],got,0);l.undo=[];l.pk=null;l.name=mcFeedName(l.key)});
   /* the snapshot is exactly the picture LIVE was showing: same length, same scale, nothing trimmed */
   MC.snapT=c.currentTime;MC.snapLen=got;MC.has=true;
-  SC.selA=0;SC.selB=got/c.sampleRate;SC.cursor=0;SC.vA=0;SC.vB=SC.selB;MK.fine=false;SC.mode='take';MC.view='snap';mcSetLane(Math.min(MC.act,MC.lanes.length-1));{/* playhead parks on the CUE point, or where the sound starts */const L=MC.lanes[MC.act],d=L.buf.getChannelData(0);let k=0;while(k<d.length&&Math.abs(d[k])<.001)k++;SC.cursor=k<d.length?Math.max(0,k/L.buf.sampleRate-.05):0;const ct=mcCueT();if(ct!=null)SC.cursor=ct}scBtns();mcSay('SNAPSHOT · '+(got/c.sampleRate).toFixed(1)+' s FROZEN · DRAG TO SCROLL · TWO FINGERS TO ZOOM');return true}
+  SC.selA=0;SC.selB=got/c.sampleRate;SC.cursor=0;SC.vA=0;SC.vB=SC.selB;MK.fine=false;SC.mode='take';MC.view='snap';mcSetLane(Math.min(MC.act,MC.lanes.length-1));{/* playhead parks on the CUE point, or where the sound starts */const L=MC.lanes[MC.act],d=L.buf.getChannelData(0);let k=0;while(k<d.length&&Math.abs(d[k])<.001)k++;SC.cursor=k<d.length?Math.max(0,k/L.buf.sampleRate-.05):0;const ct=mcCueT();if(ct!=null)SC.cursor=ct;if(L.buf.duration>10)mcZoomAnchor(SC.cursor,.3,8)}scBtns();if(hs.some(h=>h.count))mcSay('EDIT · DRAG THE WAVE LEFT / RIGHT WITH ONE FINGER · PINCH WITH TWO FINGERS TO ZOOM');return true}
  scGrab=mcSnap;   /* GRAB / SELECT ALL / marker knobs in LIVE all freeze through the multitrack snapshot */
  /* the tape takes over: any tape transport press stops the main transport (song, timeline, modules) so you only hear the tape */
  function mcTakeOver(){let did=false;try{const T=window.GLCTC_TRANSPORT;if(T&&T.busy&&T.busy()){T.stop();did=true}}catch(e){}try{const TL=window.glctcTimeline;if(TL&&TL.playing&&TL.playing()){TL.stop(false);did=true}}catch(e){}try{const H=window.GLCTC_HUB;if(H&&H.mods&&Object.values(H.mods).some(m=>m.running&&m.running())){H.stopAll();did=true}}catch(e){}if(did)mcSay('MAIN TRANSPORT STOPPED · LIVE REAL HAS CONTROL');return did}
@@ -8710,7 +8716,7 @@ function glctcBeatGrid(mono, sr, hint){
     When the tape stops it is parked on the cue, and ⏮ CUE returns to it. ---- */
  MC.cue=null;
  const mcCueT=()=>{if(MC.cue==null||!MC.has||!SC.take)return null;const t=SC.take.buf.duration-(MC.snapT-MC.cue);return t>=0&&t<=SC.take.buf.duration?t:null};
- function mcRoll(){if(SC.src){SC.cursor=mcPos();scStopTake()}mcTakeOver();SC.mode='live';MC.view='snap';scBtns();mcSay('SNAPSHOT · ROLLING SAME AS LIVE · ■ STOP FREEZES IT · ◀◀ ▶▶ WIND IT')}
+ function mcRoll(){if(SC.src){SC.cursor=mcPos();scStopTake()}mcTakeOver();if(!mcSnap()){SC.mode='live';MC.view='live'}scBtns()}
  function mcGoLive(){if(SC.src){SC.cursor=mcPos();scStopTake()}mcTakeOver();SC.mode='live';MC.view='live';scBtns();mcSay('LIVE · WATCHING '+MC.lanes.length+' FEED'+(MC.lanes.length>1?'S':''))}
  function mcBackToSnap(){if(!MC.has)return;SC.mode='take';MC.view='snap';mcSetLane(MC.act);scBtns()}
  /* recorded takes and imported audio land on the tape: a take goes to the track whose feed it came from, anything else to the track you are editing */
@@ -8817,7 +8823,7 @@ function glctcBeatGrid(mono, sr, hint){
  function mcSync(){mcDuck();const snap=mcIsSnap(),roll=mcRolling(),rec=!!REC.on,cnt=!!REC.counting,play=!!SC.src;const k=[snap,roll,MC.mon,rec,cnt,play,MC.has,MC.tool,!!QE.loop,MC.act,MC.lanes.length].join();
   if(k!==mcLast){const was=mcLast.split(',')[0];mcLast=k;cnScreen.dataset.view=MC.view;mcLiveBtn.classList.toggle('on',MC.view==='live');mcSnapBtn.classList.toggle('on',MC.view==='snap');mcBackB.hidden=snap||!MC.has||rec||cnt;
    mcRecB.classList.toggle('on',rec||cnt);mcRecB.querySelector('small').textContent=rec?'STOP REC':cnt?'CANCEL':'REC';mcPlayB.classList.toggle('on',play);mcPlayB.querySelector('.mc-ico').textContent=play?'❚❚':'▶';mcPlayB.querySelector('small').textContent=play?'PAUSE':'PLAY';
-   mcLoopB.classList.toggle('on',!!QE.loop);for(const m in mcMonB)mcMonB[m].classList.toggle('on',MC.mon===m);mcMoveB.classList.toggle('on',MC.tool==='move');mcSelB.classList.toggle('on',MC.tool==='select');mcCv.style.touchAction=snap?'none':'pan-y';
+   mcLoopB.classList.toggle('on',!!QE.loop);for(const m in mcMonB)mcMonB[m].classList.toggle('on',MC.mon===m);mcMoveB.classList.toggle('on',MC.tool==='move');mcSelB.classList.toggle('on',MC.tool==='select');mcCv.style.touchAction='pan-y';
    mcState.textContent=rec?'● RECORDING '+MC.lanes.length+' TRACK'+(MC.lanes.length>1?'S':''):cnt?'COUNT-IN…':roll?'SNAPSHOT · ROLLING':snap?(play?'SNAPSHOT · PLAYING · ':'SNAPSHOT · STOPPED · ')+mcFeedName(MC.lanes[MC.act].key):'LIVE · '+mcFeedName(MC.lanes[0].key);mcState.classList.toggle('rec',rec);
    if(String(snap)!==was)mcRows()}
   const cb=mcClock.firstChild,cs=mcClock.lastChild;
@@ -9039,13 +9045,13 @@ function glctcBeatGrid(mono, sr, hint){
  cnScreen.append(
   el('div',{class:'mc-reelbox'},mcReel),
   el('div',{class:'mc-band'},
-   el('div',{class:'mc-band-l'},el('div',{class:'mc-top'},mcLiveBtn,mcSnapBtn),el('div',{class:'mc-trk'},el('b',{text:'feed'}),mcRowsBox),el('div',{class:'mc-side'},mcState,mcBackB)),
-   el('div',{class:'mc-transport mc-snaponly'},mcClock,el('div',{class:'mc-keys'},mcRtzB,mcRewB,mcStopB,mcPlayB,mcFfB,mcLoopB))),
+   el('div',{class:'mc-band-l'},el('div',{class:'mc-top'},mcLiveBtn,mcSnapBtn),el('div',{class:'mc-trk'},el('b',{text:'feed'}),mcRowsBox),el('div',{class:'mc-side'},mcState,mcBackB))),
   el('div',{class:'mc-glass'},mcCv),
   el('div',{class:'mc-bar'},mcZo,mcFitB,mcZi,el('span',{class:'mc-sep mc-snaponly'}),el('span',{class:'mc-snaponly',style:'display:contents'},mcMoveB,mcSelB),el('span',{class:'mc-grow'}),el('span',{class:'mc-snaponly',style:'display:contents'},mcMonLab,mcMonB.solo,mcMonB.mix,mcMonB.cue)),
   mcInfo,
   el('div',{class:'mc-edit mc-snaponly'},mcSelAll,mcTrim,mcCut,mcUndo,el('span',{class:'mc-sep'}),scName,mcSendB,el('span',{class:'mc-sep'}),swFmt,swExRate,mcExpB),
-  el('div',{class:'mc-snaponly mc-lower'},swTools));
+  el('div',{class:'mc-snaponly mc-lower'},swTools),
+  el('div',{class:'mc-player mc-snaponly'},el('div',{class:'mc-plate'},el('b',{text:'Wav player'}),el('span',{text:'Plays the captured wave only. The song is not touched.'})),el('div',{class:'mc-player-row'},mcClock,el('div',{class:'mc-keys'},mcRtzB,mcRewB,mcStopB,mcPlayB,mcFfB,mcLoopB))));
  mcRows();
  const det=(title,node,open)=>{const d=el('details',{class:'cn-drawer'});if(open)d.open=true;d.append(el('summary',{text:title}),node);return d};
  const cnMixer=el('div',{class:'cn-mixer'},el('div',{class:'cn-sechead'},el('b',{text:'MIXER'}),el('span',{text:'ARM A CHANNEL TO PLAY IT FROM THE KEYBOARD · ARM SEVERAL TO LAYER · DRAG FADERS AND PANS LIVE'})),el('div',{class:'cn-mixwrap'},cnStrips,cnMaster));
@@ -21862,7 +21868,17 @@ section.panel.mine909,section.panel.beatlab{content-visibility:visible!important
    +Q+' select,'+Q+' input[type=text]{background:#0b0b0c!important;color:'+CREAM+'!important;border:1px solid #45474b!important;border-radius:3px!important;font-weight:400!important;box-shadow:inset 0 1px 3px #000!important;text-transform:none}'
    /* transport: black square keys in a recessed frame */
    +Q+' .mc-transport{display:flex;gap:14px;align-items:center;background:none!important;border:0!important;box-shadow:none!important;padding:0!important;margin:0!important;flex:0 1 auto}'
-   +Q+' .mc-clock{display:none!important}'
+   +Q+' .mc-band .mc-clock{display:none!important}'
+   +Q+' .mc-player{padding:16px 20px 20px;border-radius:4px;background:linear-gradient(180deg,#17130c,#0f0d09);border:2px solid '+GOLD+';box-shadow:0 0 0 1px #000,0 0 24px #d9b45c22,inset 0 2px 6px #000a}'
+   +Q+' .mc-plate{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;margin-bottom:12px}'
+   +Q+' .mc-plate b{color:'+GOLD+';font-size:20px;font-weight:600;letter-spacing:.06em}'+Q+' .mc-plate span{color:#bfae86;font-size:13px}'
+   +Q+' .mc-player-row{display:flex;flex-wrap:wrap;gap:14px;align-items:stretch}'
+   +Q+' .mc-player .mc-keys{flex:1 1 auto;display:grid!important;grid-template-columns:repeat(6,minmax(70px,1fr))}'
+   +Q+' .mc-player .mc-t .mc-ico{color:'+GOLD+'!important}'
+   +Q+' .mc-player .mc-clock{display:flex!important;flex-direction:column;justify-content:center;min-width:180px;padding:6px 14px;background:#070605!important;border:1px solid #000!important;border-radius:3px!important}'
+   +Q+' .mc-player .mc-clock b{font-weight:300!important;font-size:28px!important;color:'+GOLD+'!important;font-variant-numeric:tabular-nums;text-shadow:none!important}'+Q+' .mc-player .mc-clock small{color:#8f805f!important}'
+   +Q+'>.cn>.ws-bar{flex-wrap:wrap!important;border:2px solid #6dff7a66!important}'
+   +Q+'>.cn>.ws-bar::before{content:"Master transport  ·  plays the song";flex:1 0 100%;color:#8fe39a;font-size:20px;font-weight:600;letter-spacing:.04em;margin-bottom:6px}'
    +Q+' .mc-keys{display:flex!important;gap:6px!important;padding:6px;border-radius:3px;background:#0d0b0a;box-shadow:inset 0 2px 5px #000,0 1px 0 #ffffff14}'
    +key(Q+' .mc-t')+Q+' .mc-t{position:relative;min-height:68px!important;min-width:76px!important;padding:6px 8px!important;border-radius:3px!important}'
    +Q+' .mc-t .mc-ico{color:'+CREAM+'!important;font-size:20px!important;text-shadow:none!important}'+Q+' .mc-t small{color:#a39887!important;font-weight:400!important;letter-spacing:.04em!important;text-transform:lowercase}'

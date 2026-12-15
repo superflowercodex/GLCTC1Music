@@ -8651,7 +8651,15 @@ function glctcBeatGrid(mono, sr, hint){
  const MC={tool:'move',lanes:[],act:0,taps:new Map(),snapT:0,snapLen:0,others:[],has:false,recLanes:null,nid:1,feeds:[{key:'master',label:'MASTER MIX',grp:'MASTER'}],fkey:'',playEnd:0,wasPlay:false,dt:0};
  const MC_COLS=['#E8C27A','#ffd36a','#9EC1D9','#7cff6b','#b58cff','#ff8a3d'],MC_MAX=6,MC_TAPSEC=60;
  const mcCtx=()=>(audioCtx&&audioCtx._fin)?audioCtx:null;
- const mcSrc=k=>{try{return window.GLCTC_DESKREC?GLCTC_DESKREC.src(k):null}catch(e){return null}};
+ /* TIMELINE TRACKS AS GROUP BUSES: each named track carries its own audio plus the modules that belong to it,
+    so DRUMS, BASS, PERCUSSION, SYNTH LEAD, VOCALS and FX each capture their whole section. */
+ const MC_GROUPS={'drums':['bl','mine'],'bass':['sub','lee'],'percussion':['ws'],'synth lead':['s101','go','ix'],'vocals':['vox'],'fx':['rx','lp']};
+ const mcRawSrc=k=>{try{return window.GLCTC_DESKREC?GLCTC_DESKREC.src(k):null}catch(e){return null}};
+ const mcGroupIds=name=>MC_GROUPS[String(name||'').trim().toLowerCase()]||null;
+ const mcSrc=k=>{const base=mcRawSrc(k);if(!base||!k.startsWith('trk:'))return base;const ids=mcGroupIds(base.name);if(!ids)return base;
+  const c=audioCtx;if(!c||!base.node||base.node.context!==c)return base;const M=c.__mcG||(c.__mcG={});let G=M[k];if(!G){G=M[k]={sum:c.createGain(),con:new Set()}}
+  const add=n=>{if(n&&n.context===c&&!G.con.has(n)){try{n.connect(G.sum);G.con.add(n)}catch(e){}}};add(base.node);ids.forEach(id=>{const m=mcRawSrc('mod:'+id);if(m)add(m.node)});
+  return{node:G.sum,name:base.name}};
  MC.view='live';
  const mcIsSnap=()=>MC.view==='snap'&&SC.mode==='take'&&!!SC.take&&!REC.on&&!REC.counting;   /* frozen, editable */
  const mcRolling=()=>MC.view==='snap'&&!mcIsSnap();   /* SNAPSHOT window still rolling, same as LIVE */
@@ -8661,7 +8669,8 @@ function glctcBeatGrid(mono, sr, hint){
    (L.modules||[]).forEach(o=>{if(o.key!=='mod:ws')out.push({key:o.key,label:o.label,grp:'MODULES'})});
    /* timeline tracks only: the '· Module Track' rows are the modules' own sequencer lanes, whose sound already
       comes through the module above, so they are left out */
-   (L.tracks||[]).forEach(o=>{const lab=String(o.label).replace(/^RESAMPLE · /,'');if(/·\s*Module Track\s*$/i.test(lab))return;out.push({key:o.key,label:lab,grp:'TIMELINE TRACKS'})});
+   const modName={};(L.modules||[]).forEach(o=>{modName[o.key.slice(4)]=o.label});modName.ws='PAD-64';
+   (L.tracks||[]).forEach(o=>{const lab=String(o.label).replace(/^RESAMPLE · /,'');if(/·\s*Module Track\s*$/i.test(lab))return;const ids=mcGroupIds(lab);out.push({key:o.key,label:ids?lab+'  ('+ids.map(i=>modName[i]||i).join(' + ')+')':lab,grp:'TIMELINE TRACKS · GROUP BUSES'})});
    MC.feeds=out;
    MC.lanes.forEach(l=>{if(!out.some(f=>f.key===l.key)){l.key='master';l.name=mcFeedName('master');mcSave()}})}catch(e){}return MC.feeds}
  /* ---- per-feed audio history (the master feed reuses the console's own 2-minute HISTORY) ---- */
@@ -8812,7 +8821,7 @@ function glctcBeatGrid(mono, sr, hint){
    if(pos<SC.selA||pos>=SC.selB-.005){mcPlayFrom(SC.selA);return}
    if(mcHasSel()){try{SC.src.stop(audioCtx.currentTime+(SC.selB-pos)/(SC.rate||1))}catch(e){mcPlayFrom(pos)}}},90)}
  function mcRemix(){if(SC.src){const t=mcPos();scStopTake();mcPlayFrom(t)}}
- setInterval(()=>{MC.feeds.forEach(f=>{try{mcTap(f.key)}catch(e){}});MC.lanes.forEach(l=>{try{mcTap(l.key)}catch(e){}});mcTapPrune();mcFeeds().then(f=>{const k=f.map(x=>x.key+'='+x.label).join('|');if(k===MC.fkey)return;MC.fkey=k;if(!mcRowsBox.contains(document.activeElement))mcRows()})},1500);
+ setInterval(()=>{MC.feeds.forEach(f=>{try{if(f.key.startsWith('trk:'))mcSrc(f.key);mcTap(f.key)}catch(e){}});MC.lanes.forEach(l=>{try{mcTap(l.key)}catch(e){}});mcTapPrune();mcFeeds().then(f=>{const k=f.map(x=>x.key+'='+x.label).join('|');if(k===MC.fkey)return;MC.fkey=k;if(!mcRowsBox.contains(document.activeElement))mcRows()})},1500);
  mcFeeds().then(()=>mcRows());
  /* tape window */
  const mcCv=el('canvas',{class:'mc-tape','aria-label':'Multitrack tape: live and snapshot waveforms'}),mcOv=el('canvas',{class:'mc-ov','aria-label':'Whole snapshot · drag to move the view'});

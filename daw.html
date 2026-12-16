@@ -7093,7 +7093,7 @@ let MIXBOOST=1;window.GLCTC_MIX={get boost(){return MIXBOOST},set boost(v){MIXBO
  function bus(id){
   if(!audioCtx||!masterGain)return null;let b=BUS[id];if(b&&b.c===audioCtx)return b;
   const c=audioCtx,inn=c.createGain(),hp=c.createBiquadFilter(),vol=c.createGain(),tap=c.createGain(),gate=c.createGain(),pan=c.createStereoPanner(),an=c.createAnalyser();hp.type='highpass';hp.frequency.value=MIXHPF[id]||20;hp.Q.value=.707;
-  an.fftSize=512;inn.channelCount=2;inn.channelCountMode='explicit';inn.channelInterpretation='speakers';inn.connect(hp);hp.connect(vol);vol.connect(tap);tap.connect(gate);gate.connect(pan);pan.connect(window.GLCTC_DIRECT?GLCTC_DIRECT(c):masterGain);tap.connect(an);
+  an.fftSize=512;inn.channelCount=2;inn.channelCountMode='explicit';inn.channelInterpretation='speakers';inn.connect(hp);hp.connect(vol);if(id==='sub'){const cl2=c.createWaveShaper(),N=2049,cu=new Float32Array(N);for(let i=0;i<N;i++){const x=i/(N-1)*2-1,a=Math.abs(x),y=a<=.62?a:.62+.33*Math.tanh((a-.62)/.33);cu[i]=x<0?-y:y}cl2.curve=cu;cl2.oversample='none';vol.connect(cl2);cl2.connect(tap)}else vol.connect(tap);tap.connect(gate);gate.connect(pan);pan.connect(window.GLCTC_DIRECT?GLCTC_DIRECT(c):masterGain);tap.connect(an);
   b=BUS[id]={c,in:inn,hp,vol,tap,gate,pan,an};applyMix();return b;
  }
  window.GLCTC_WSBUS=id=>{const b=bus(id);return b?b.in:null};
@@ -7112,7 +7112,7 @@ let MIXBOOST=1;window.GLCTC_MIX={get boost(){return MIXBOOST},set boost(v){MIXBO
  window.glctcModSolo=anySolo;window.__glctcAudible=id=>{const m=MODS.find(x=>x.id===id);return m?{aud:audible(m),track:!!m.track,mute:ms(id).mute,solo:ms(id).solo,anyS:anySolo(),anyT:anyTrackSolo()}:null};
  {let soloSig='',soloTick=0;setInterval(()=>{try{const P=window.__glctcProject&&__glctcProject();const sig=(P?P.tracks.map(t=>(t.solo?1:0)+''+(t.mute?1:0)).join(''):'')+'|'+MODS.map(m=>m.track?'':((ms(m.id).solo?1:0)+''+(ms(m.id).mute?1:0))).join('');
   if(sig!==soloSig){const first=!soloSig;soloSig=sig;applyMix();if(!first){window.__glctcRebase&&__glctcRebase();window.lpLive&&window.lpLive()}}}catch(e){}},120)}
- function applyMix(){if(!audioCtx)return;const t=audioCtx.currentTime;MODS.forEach(m=>{if(m.track)return;const b=BUS[m.id];if(!b||b.c!==audioCtx)return;const s=ms(m.id);b.vol.gain.setTargetAtTime(s.vol*(MIXTRIM[m.id]||1)*amGain(m.id),t,.015);b.gate.gain.setTargetAtTime(audible(m)?1:0,t,.012);b.pan.pan.setTargetAtTime(s.pan,t,.015)})}
+ function applyMix(){if(!audioCtx)return;const t=audioCtx.currentTime;MODS.forEach(m=>{if(m.track)return;const b=BUS[m.id];if(!b||b.c!==audioCtx)return;const s=ms(m.id);const pn=window.GLCTC_AM_PIN&&window.GLCTC_AM_PIN[AM.genre],pinned=!!(pn&&pn[m.id]!=null&&AM.active&&AM.on);b.vol.gain.setTargetAtTime((pinned?1:s.vol)*(MIXTRIM[m.id]||1)*amGain(m.id),t,.015);b.gate.gain.setTargetAtTime(audible(m)?1:0,t,.012);b.pan.pan.setTargetAtTime(s.pan,t,.015)})}
 
  /* ---------- v68 AUTO MIX: measures every sound while the song plays and trims it to a balanced level ---------- */
  const AM={on:true,active:false,tdb:{},master:0,hist:{},an:{},mAn:null,mHist:[],mPk:0,buf:new Float32Array(2048),last:0,lastM:0,note:'',lpBase:null,lpSet:null,lpTap:null,genre:'',mt:-14.5};
@@ -7192,7 +7192,7 @@ const AM_GAPG={hiphop:{go:4,s101:4,ix:3,vox:3},eastcoast:{go:4,s101:4,ix:3,vox:3
 }catch(e){console.warn('mix rebuild',e)}})();
 /* DnB / jungle / liquid: the sub carries the track, drums sit under it */
 (()=>{const B={dnb:{sub:10,lee:2,bl:-2,go:7,s101:6,ix:4},jungle:{sub:13,lee:2,bl:2,go:7,s101:6,ix:4},liquid:{sub:4,lee:0}};AM_GAPG.dnb={sub:7,lee:2,go:2,s101:2,ix:2};AM_GAPG.jungle={sub:10,lee:2,go:2,s101:2,ix:2};window.GLCTC_SUBCOMP=function(f,v){try{if(!window.GLCTC_HAT32)return v;const c=Math.max(.55,Math.min(1.9,60/Math.max(20,f)));return Math.min(1,(v==null?.9:v)*c/1.9)}catch(e){return v}};   /* jungle: equal-loudness - the lower the note, the more level (ear and speakers lose ~6 dB/oct below 60 Hz); bus trim fixed so the sub bus peaks just under clipping */
-window.GLCTC_AM_PIN=Object.assign(window.GLCTC_AM_PIN||{},{jungle:{sub:-6.5}});   /* jungle: sub held at a fixed -5.5 dB trim for the whole song */;AM_GAPG.liquid={sub:2};for(const g in B){const o=AM_GENRE[g]=Object.assign({},AM_GENRE[g]);for(const k in B[g])o[k]=(o[k]||0)+B[g][k];const q=AM_START_G[g]=Object.assign({},AM_START_G[g]);q.sub=(q.sub||0)+B[g].sub}})();
+window.GLCTC_AM_PIN=Object.assign(window.GLCTC_AM_PIN||{},{jungle:{sub:-8}});   /* jungle: sub held at a fixed -5.5 dB trim for the whole song */;AM_GAPG.liquid={sub:2};for(const g in B){const o=AM_GENRE[g]=Object.assign({},AM_GENRE[g]);for(const k in B[g])o[k]=(o[k]||0)+B[g][k];const q=AM_START_G[g]=Object.assign({},AM_START_G[g]);q.sub=(q.sub||0)+B[g].sub}})();
 
 function amStart(genre){if(typeof genre==='string')AM.genre=genre;AM.mt=AM_MASTER_BY[AM.genre]||-18;amRestoreLoop();AM.tdb={};const G0=AM_START_G[AM.genre]||{};MODS.forEach(m=>{if(!m.track)AM.tdb[m.id]=G0[m.id]??AM_START[m.id]??0});AM.master=G0.master??0;   /* v105: every genre starts where its auto mix settles, so the intro is not louder than the drop */AM.locked=false;AM.stable=0;
   AM.hist={};AM.measured=new Set();AM.mHist=[];AM.mPk=0;AM.last=AM.lastM=performance.now();AM.active=AM.on;
@@ -10213,6 +10213,7 @@ function composerBuses(genre,on){
    plan[0].fx.drv=.14;plan[0].fx.hc=15000;plan[2].fx.drv=.12;
    plan[3].ins.splice(1,0,fx('chorus',{rate:.3,depth:.2,mix:.06}));
    plan[4].ins.splice(1,0,fx('chorus',{rate:.4,depth:.2,mix:.06}))}}   /* LEVEL v1: drive 5 / out -4 - the drums had 13-19 dB crest and the clipper at drive 3 never touched them; now it shaves ~4-5 dB off the kick + snare peaks */   /* FIXED v1: the drums slam HERE - a soft clipper on the drum bus only, so the master never has to squash the whole mix for them */   /* SLAM v1: kick +3 dB after the punch compressors, where it is not squashed back */   /* kick trim AFTER the punch compressors (an EQ in front of them is partly undone by the compressor) */
+ if(g==='jungle'){plan[2].ids=['sub','lee'];plan[2].fx.lc=22;plan[1].ids=[]}   /* jungle: the sub rides the BASS bus with the 30LEE (low-cut opened to 22 Hz so the 30 Hz notes pass) */
  const clearIns=i=>{const ch=chainOf('bus:'+i,true),keep=ch.filter(f=>!f._composer);ch.splice(0,ch.length,...keep);persist('bus:'+i);rebuild('bus:'+i)};
  plan.forEach(P=>{if(!mine(P.i))return;
   CB_IDS.forEach(id=>{const k='mod:'+id;if(B.routeOf(k)===P.i)B.setRoute(k,null);if((B.sends(k)[P.i]||0)>0)B.setSend(k,P.i,0)});

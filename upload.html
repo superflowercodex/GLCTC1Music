@@ -19776,20 +19776,47 @@ html, body { overscroll-behavior-x: none; }
     if (escHandler) { document.removeEventListener("keydown", escHandler); escHandler = null; }
   }
 
-  /* v58 SHARE PANEL - two options only, same for songs, albums and playlists:
-       1. 📤 Share - song file + cover picture + title + short link, sent as files
-          (no bare link is sent, so chat apps don't build a preview card with the site logo)
-       2. 📋 Copy  - the same cover + title + short link, put on the clipboard */
+  /* v62 SHARE PANEL - same for songs, albums and playlists:
+       1. 📤 Share - the COVER ART is attached as a picture, with the song name + link as its caption
+       2. 📋 Copy  - copies the same cover + song name + link
+     The cover is got ready as soon as the panel opens (it is small, so it takes a moment),
+     turned into a normal JPEG so every app accepts it. */
+  async function coverFile(track, name) {
+    var path = field(track, "cover_art", "Cover Art");
+    var url = await resolve(path);
+    if (!url) return null;
+    var bmp = null;
+    try {                                   // 1st try: download it
+      var blob = await download(url, 25 * 1024 * 1024, 30000);
+      bmp = await createImageBitmap(blob);
+    } catch (e) {                            // 2nd try: load it as a picture
+      bmp = await new Promise(function (ok, bad) {
+        var im = new Image(); im.crossOrigin = "anonymous";
+        im.onload = function () { ok(im); }; im.onerror = function () { bad(new Error("image")); };
+        im.src = url;
+      });
+    }
+    var w = bmp.width || bmp.naturalWidth, h = bmp.height || bmp.naturalHeight;
+    var sc = Math.min(1, 1080 / Math.max(w, h));
+    var cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(w * sc)); cv.height = Math.max(1, Math.round(h * sc));
+    cv.getContext("2d").drawImage(bmp, 0, 0, cv.width, cv.height);
+    var jpg = await new Promise(function (ok) { cv.toBlob(ok, "image/jpeg", 0.88); });
+    if (!jpg) return null;
+    return new File([jpg], safeName(name) + ".jpg", { type: "image/jpeg" });
+  }
+
+  var coverFiles = {};   // ready covers, so a second share is instant
+
   function openSheet(track, shareUrl, opts) {
     closeSheet();
     var isList = !!opts.playlist;
     var title = opts.title || field(track, "title", "Track Title") || "GLCTC1 Track";
     var artist = isList ? (opts.kind || "Playlist") : field(track, "artist", "Artist");
-    var line = isList ? (opts.kind === "Album" ? "💿 " : "🎧 ") + title : "🎧 " + (artist ? artist + " — " : "") + title;
+    var line = isList ? (opts.kind === "Album" ? "💿 " : "🎧 ") + title : "🎧 " + title + (artist ? " — " + artist : "");
     var text = line + "\n" + shareUrl;
     var canNative = !!navigator.share;
-    var canFiles = !!(navigator.share && navigator.canShare);
-    var key = (isList ? "pl:" : "tr:") + shareUrl;
+    var key = field(track, "cover_art", "Cover Art") + "|" + title;
 
     sheet = document.createElement("div");
     sheet.id = "glctc1ShareSheet";
@@ -19797,7 +19824,6 @@ html, body { overscroll-behavior-x: none; }
     sheet.setAttribute("aria-label", "Share");
 
     var panel = document.createElement("div"); panel.className = "gs-panel";
-
     var head = document.createElement("div"); head.className = "gs-head";
     var art = document.createElement("div"); art.className = "gs-art"; art.textContent = "♫";
     var meta = document.createElement("div"); meta.className = "gs-meta";
@@ -19808,8 +19834,6 @@ html, body { overscroll-behavior-x: none; }
     x.addEventListener("click", closeSheet);
     head.appendChild(art); head.appendChild(meta); head.appendChild(x);
 
-    var status = document.createElement("div"); status.className = "gs-status";
-
     function mk(label, sub, main) {
       var b = document.createElement("button"); b.type = "button"; b.className = "gs-btn" + (main ? " gs-main" : "");
       var l = document.createElement("span"); l.className = "gs-l"; l.textContent = label;
@@ -19817,12 +19841,10 @@ html, body { overscroll-behavior-x: none; }
       b.appendChild(l); b.appendChild(s2); b._s = s2;
       return b;
     }
-    var shortShown = shareUrl.replace(/^https?:\/\//, "");
-    var bShare = mk(isList ? "📤 Share — cover + link" : "📤 Share — song, cover + link", "Preparing…", true);
-    var bCopy  = mk(isList ? "📋 Copy — cover + link" : "📋 Copy — cover + link", shortShown);
+    var bShare = mk("📤 Share", "Getting the cover art ready…", true);
+    var bCopy  = mk("📋 Copy", "Cover art, " + (isList ? "name" : "song") + " and link");
 
-    panel.appendChild(head); panel.appendChild(status);
-    panel.appendChild(bShare); panel.appendChild(bCopy);
+    panel.appendChild(head); panel.appendChild(bShare); panel.appendChild(bCopy);
     sheet.appendChild(panel);
     document.body.appendChild(sheet);
     keepPinned(panel, 0.5, 0.5, 420, 0.86);
@@ -19831,85 +19853,62 @@ html, body { overscroll-behavior-x: none; }
     escHandler = function (e) { if (e.key === "Escape") closeSheet(); };
     document.addEventListener("keydown", escHandler);
 
-    var prep = null;
+    var file = null;
 
-    // ---- 2. COPY: cover + title + short link ----
-    bCopy.addEventListener("click", async function () {
-      var r = await copyWithCover(track, shareUrl, line, title, isList ? "" : artist);
-      toast(r.ok ? (r.cover ? "Cover + link copied" : "Link copied") : "Couldn't copy the link", 2500);
-      if (r.ok) closeSheet();
-    });
-
-    // ---- 1. SHARE: song + cover + short link (never a bare link => no logo preview) ----
-    function pickShareData() {
-      var options = [];
-      if (prep) {
-        var all = [prep.audio, prep.image].filter(Boolean);
-        if (all.length) options.push(all);
-        if (prep.audio && prep.image) options.push([prep.image]);   // song too big for this app -> cover + link
-      }
-      if (canFiles) {
-        for (var i = 0; i < options.length; i++) {
-          var d = { text: text, files: options[i] };
-          try { if (navigator.canShare(d)) return d; } catch (e) {}
-        }
-      }
-      return { text: text };   // last resort: words + link only (no url field)
-    }
+    // ---- 1. SHARE: cover picture + song name + link ----
     bShare.addEventListener("click", function () {
       if (!canNative) { bCopy.click(); return; }
-      navigator.share(pickShareData()).then(closeSheet).catch(function (e) {
+      var data = { text: text };
+      if (file) {
+        var withPic = { files: [file], text: text };
+        try { if (navigator.canShare && navigator.canShare(withPic)) data = withPic; } catch (e) {}
+      }
+      navigator.share(data).then(closeSheet).catch(function (e) {
         if (e && e.name === "AbortError") return;
-        status.innerHTML = "<i>The share was blocked (" + (e && e.name || "error") + ").</i> Try again, or use Copy.";
+        bShare._s.textContent = "Share was blocked — tap again";
       });
     });
 
-    // --- no share menu in this browser (most desktops): copy only ---
+    // ---- 2. COPY: cover + song name + link ----
+    bCopy.addEventListener("click", async function () {
+      var r = await copyWithCover(track, shareUrl, line, title, isList ? "" : artist);
+      toast(r.ok ? (r.cover ? "Cover + link copied" : "Link copied") : "Couldn't copy", 2500);
+      if (r.ok) closeSheet();
+    });
+
     if (!canNative) {
-      bShare.disabled = true;
       bShare._s.textContent = "Not available in this browser — use Copy";
-      status.textContent = "";
+      bShare.disabled = true;
       return;
     }
 
+    // get the cover picture ready now, so the tap on Share sends it straight away
     bShare.disabled = true;
-    status.textContent = isList ? "Getting the cover ready…" : "Getting the song and cover ready… (a few seconds)";
-
-    getPrep(key, track, opts).then(function (p) {
+    var ready = coverFiles[key] ? Promise.resolve(coverFiles[key]) : coverFile(track, (isList ? "" : (artist ? artist + " - " : "")) + title);
+    var timer = setTimeout(function () {         // never leave the button stuck
+      if (sheet && bShare.disabled) { bShare.disabled = false; bShare._s.textContent = "Song name and link (cover still loading)"; }
+    }, 12000);
+    ready.then(function (f) {
+      if (f) coverFiles[key] = f;
       if (!sheet) return;
-      prep = p;
-
-      if (p.image) {
-        sheet._url = URL.createObjectURL(p.image);
-        var im = document.createElement("img"); im.alt = ""; im.src = sheet._url;
+      clearTimeout(timer);
+      file = f;
+      var ok = false;
+      try { ok = !!(f && navigator.canShare && navigator.canShare({ files: [f], text: text })); } catch (e) {}
+      if (f) {
+        var u = URL.createObjectURL(f); sheet._url = u;
+        var im = document.createElement("img"); im.alt = ""; im.src = u;
         art.textContent = ""; art.appendChild(im);
       }
-
-      var bits = [];
-      if (!isList) {
-        if (p.audio) bits.push("<b>✓ Song ready</b> (" + mb(p.audio.size) + ")");
-        else bits.push("<i>✗ Song " + (p.audioNote === "big" ? "is too big to attach" : "couldn't be loaded") + "</i>");
-      }
-      if (p.image) bits.push("<b>✓ Cover ready</b>");
-      else bits.push("<i>✗ " + (p.imageNote === "none" ? "No cover on this " + (isList ? (opts.kind || "playlist").toLowerCase() : "track") : "Cover couldn't be loaded") + "</i>");
-      status.innerHTML = bits.join(" &nbsp;·&nbsp; ");
-
-      var d = pickShareData();
-      var sends = d.files ? d.files : [];
-      var hasSong = sends.some(function (f) { return f === p.audio; });
-      var hasCover = sends.some(function (f) { return f === p.image; });
       bShare.disabled = false;
-      bShare._s.textContent =
-        hasSong && hasCover ? "Sends the song, the cover picture and the link" :
-        hasSong ? "Sends the song and the link" :
-        hasCover ? "Sends the cover picture and the link" :
-        "Sends the title and the link";
+      bShare._s.textContent = ok ? "Cover art, " + (isList ? "name" : "song") + " and link" :
+        (f ? "This phone can't attach pictures here — sends the name and link" : "No cover art — sends the name and link");
     }).catch(function (e) {
+      console.log("GLCTC1 share: cover not ready:", e && e.message);
       if (!sheet) return;
-      console.log("GLCTC1 share prepare failed:", e);
-      status.innerHTML = "<i>Couldn't prepare the files.</i> Share will send the title and link; Copy still works.";
+      clearTimeout(timer);
       bShare.disabled = false;
-      bShare._s.textContent = "Sends the title and the link";
+      bShare._s.textContent = "Cover couldn't load — sends the name and link";
     });
   }
 

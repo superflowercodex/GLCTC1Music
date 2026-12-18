@@ -4403,17 +4403,14 @@ window.GLCTC_KICKHZ=function(target){try{const r=(window.GLCTC_TUNING&&GLCTC_TUN
  return want/r}catch(e){return target}};
 /* v128 IN KEY: the kick's body is tuned to the song's root note (it used to ring at one fixed pitch in every key and clash with the bass) */
 function blSnap(target,lo,hi){try{const H=window.GLCTC_SONG_HARM;if(!H||!Number.isFinite(+H.key))return target;const r0=440*Math.pow(2,((((+H.key)%12)+12)%12-9)/12);let best=target,bd=1e9;[1,1.4983].forEach(m=>{for(let k=-6;k<=4;k++){const f=r0*m*Math.pow(2,k);if(f<lo||f>hi)continue;const d=Math.abs(Math.log(f/target));if(d<bd){bd=d;best=f}}});return best}catch(e){return target}}
+const JU_KICK_GAIN=2.5;   /* level match of the techno kick against the old jump-up kick (set by measurement) */
 function blKickHz(pitch){try{if(window.GLCTC_KICKHZ)return GLCTC_KICKHZ(47*pitch);const H=window.GLCTC_SONG_HARM;if(H&&Number.isFinite(+H.key)){let f=440*Math.pow(2,((((+H.key)%12)+12)%12-9)/12);while(f>=56)f/=2;while(f<38)f*=2;return f}}catch(e){}return Math.max(30,47*pitch)}
 function trigger(index,velocity=.8,when){if(!state||!state.voices[index])return;const ctx=ensureAudio();if(ctx.state==='suspended')ctx.resume();const t=Math.max((when??0)+(when!=null&&window.GLCTC_FEEL&&names[index]?GLCTC_FEEL(GLCTC_ROLE80(names[index].type),velocity):0),ctx.currentTime+GLCTC_LEAD());   /* v161 feel *//* v65 de-click: live hits land 12 ms ahead so the attack is never cut */const v=state.voices[index],type=names[index].type;if(v.mute||state.voices.some(x=>x.solo)&&!v.solo)return;const vel=Math.max(.02,Math.min(1,velocity*(window.GLCTC_HUMAN?GLCTC_HUMAN(type):1))),tempoRatio=1   /* v129 HI-FI: drums keep their pitch at every tempo (they were tape-sped by bpm/130) */,pitch=Math.pow(2,v.pitch/12)*tempoRatio*(window.GLCTC_VAR?GLCTC_VAR('p',type):1),dur=v.decay*(window.GLCTC_VAR?GLCTC_VAR('d',type):1);   /* v161 round-robin variation */const out=ctx.createGain();out.gain.value=0;const srcs=[];const osc=(freq,wave='sine',end=dur)=>{const o=window.GLCTC_TUNING.attach(ctx.createOscillator()),g=ctx.createGain();o.type=wave;o.frequency.setValueAtTime(Math.max(20,freq*pitch),t);o.connect(g);g.connect(out);o.start(t);o.stop(t+Math.max(.03,end));srcs.push(o);return {o,g}};const noise=(filterType,freq,end,level=1)=>{const s=ctx.createBufferSource(),f=ctx.createBiquadFilter(),g=ctx.createGain();s.buffer=noiseBuffer(ctx);f.type=filterType;f.frequency.setValueAtTime(freq,t);f.Q.value=.7;g.gain.setValueAtTime(Math.max(.0001,vel*level),t);g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(.025,end));s.connect(f);f.connect(g);g.connect(out);s.start(t);s.stop(t+Math.max(.03,end));srcs.push(s);return g};
  const sb=sampleBufferFor(index);let fadeDur=dur;
  if(sb){const sS=window.GLCTC_TUNING.attach(ctx.createBufferSource()),sG=ctx.createGain(),pr=Math.max(.05,pitch);sS.buffer=sb;sS.playbackRate.value=pr;sG.gain.setValueAtTime(vel,t);sS.connect(sG);sG.connect(out);sS.start(t);fadeDur=sb.duration/pr+.03;srcs.push(sS)}
- else if(type==='kick'&&window.GLCTC_HAT32&&blHF()){const len=Math.max(.09,Math.min(.15,dur*.35)),f1=(()=>{let f=blKickHz(pitch);while(f<70)f*=2;return f})(),sat=blSat(ctx,1.12);sat.connect(out);   /* JUNGLE STUDIO KICK: round sine thump with a fast pitch drop, a soft beater click, no harsh hiss */
-  const b=osc(f1*3.4,'sine',len+.03);b.g.disconnect();b.g.connect(sat);b.o.frequency.setValueAtTime(f1*3.4,t);b.o.frequency.exponentialRampToValueAtTime(f1*1.7,t+.008);b.o.frequency.exponentialRampToValueAtTime(f1*1.05,t+.05);b.o.frequency.exponentialRampToValueAtTime(f1,t+.11);
-  b.g.gain.setValueAtTime(0,t);b.g.gain.linearRampToValueAtTime(vel*2.8,t+.0015);b.g.gain.setValueAtTime(vel*2.8,t+.03);b.g.gain.exponentialRampToValueAtTime(.0001,t+len);
-  const h=osc(f1*2,'sine',.22);h.g.disconnect();h.g.connect(sat);h.o.frequency.setValueAtTime(f1*2.6,t);h.o.frequency.exponentialRampToValueAtTime(f1*2,t+.04);h.g.gain.setValueAtTime(0,t);h.g.gain.linearRampToValueAtTime(vel*.95,t+.001);h.g.gain.exponentialRampToValueAtTime(.0001,t+.2);
-  noise('bandpass',2600,.02,2.4);noise('bandpass',1000,.045,1.5);
-  {const d=osc(f1*1.6,'sine',len);d.o.frequency.setValueAtTime(f1*1.6,t);d.o.frequency.exponentialRampToValueAtTime(f1,t+.06);d.g.gain.setValueAtTime(0,t);d.g.gain.linearRampToValueAtTime(vel*1.5,t+.002);d.g.gain.setValueAtTime(vel*1.5,t+.03);d.g.gain.exponentialRampToValueAtTime(.0001,t+len*.9);}
-  if(window.GLCTC_PUNCH)try{GLCTC_PUNCH.duck(t,vel,len)}catch(e){}}
+ else if(type==='kick'&&window.GLCTC_HAT32&&blHF()&&window.GLCTC_909KICK){   /* JUMP UP: the 80LA8 kick slot plays the TECHNO 909 kick (DIVINE09, techno shaping) */
+  const kg=ctx.createGain();kg.gain.value=JU_KICK_GAIN;kg.connect(out);fadeDur=GLCTC_909KICK(ctx,kg,t,vel)+.02;
+  {const z=ctx.createConstantSource();z.offset.value=0;z.connect(kg);z.start(t);z.stop(t+fadeDur);srcs.push(z)}}
  else if(type==='kick'){const len=Math.max(.12,window.GLCTC_PUNCH?GLCTC_PUNCH.blLen(dur):dur),f1=blKickHz(pitch),sat=blSat(ctx,1.25);sat.connect(out);
   const b=osc(f1*5.2,'sine',len+.03);b.g.disconnect();b.g.connect(sat);b.o.frequency.setValueAtTime(f1*5.2,t);b.o.frequency.exponentialRampToValueAtTime(f1*1.9,t+.011);b.o.frequency.exponentialRampToValueAtTime(f1*1.03,t+.04);b.o.frequency.exponentialRampToValueAtTime(f1,t+.085);
   b.g.gain.setValueAtTime(0,t);b.g.gain.linearRampToValueAtTime(vel*.92,t+.0015);b.g.gain.setValueAtTime(vel*.92,t+Math.min(.03,len*.2));b.g.gain.exponentialRampToValueAtTime(.0001,t+len);
@@ -4605,6 +4602,22 @@ const _blRenderAll=renderAll;renderAll=function(){const r=_blRenderAll.apply(thi
   }
   return genuineBuffers.get(v);
  }
+ /* TECHNO KICK EXPORT (for jump up): DIVINE09's 909 kick rendered with techno's exact shaping -
+    909 profile, sweep x3.9 over 18 ms, saturation 2.6, beater click 1.15, knock 0.42, body .72 beats (max .4 s).
+    Tuned to the song key in the 50-62 Hz pocket (techno pins 56 Hz), so it sits an octave above the jump-up sub. */
+ window.GLCTC_909KICK=function(c,dest,t,vel){
+  const p=PR['909'],B=60/(((window.GLCTC_CLOCK&&GLCTC_CLOCK.bpm)||170)),kd=Math.min(.4,.72*B),kx=3.9,kt=.018,kcl=Math.max(p.kc,1.15),kb=.42,ksat=2.6;
+  let f1=56;try{{const r=typeof blKickHz==='function'?blKickHz(1):window.GLCTC_KICKHZ?GLCTC_KICKHZ(47):56;f1=r>=50&&r<=62?r:(r*1.4983>=50&&r*1.4983<=62)?r*1.4983:(r*2>=50&&r*2<=62)?r*2:56}}catch(e){}
+  const hum=1+(Math.random()-.5)*.01;f1*=hum;const vq=Math.max(.15,Math.min(1.25,vel)),br=.6+.4*Math.min(1,vq);let endAt=t+.08;
+  const out=c.createGain();out.gain.value=vel;out.connect(dest);
+  const sh=c.createWaveShaper(),post=c.createGain(),body=c.createGain();sh.curve=satCurve(ksat);sh.oversample='2x';post.gain.value=.85;body.connect(sh);sh.connect(post);post.connect(out);
+  const osc=(freq,wave,dur,amp,endFreq,tau,att=.001,d=out)=>{const o=window.GLCTC_TUNING.attach(c.createOscillator()),a=c.createGain();o.type=wave;o.frequency.setValueAtTime(Math.max(20,freq),t);if(endFreq!=null)o.frequency.setTargetAtTime(Math.max(20,endFreq),t,tau||dur*.25);a.gain.setValueAtTime(.0001,t);a.gain.linearRampToValueAtTime(Math.max(.0002,amp),t+att);a.gain.exponentialRampToValueAtTime(.0001,t+att+dur);o.connect(a);a.connect(d);o.start(t);o.stop(t+att+dur+.03);endAt=Math.max(endAt,t+att+dur+.05)};
+  const ns=(dur,amp,type,freq,q,att)=>{const s=c.createBufferSource(),f=c.createBiquadFilter(),a=c.createGain();s.buffer=noiseBuffer(c);f.type=type;f.frequency.value=Math.min(freq,c.sampleRate*.45);f.Q.value=q;a.gain.setValueAtTime(.0001,t);a.gain.linearRampToValueAtTime(Math.max(.0002,amp),t+att);a.gain.exponentialRampToValueAtTime(.0001,t+att+dur);s.connect(f);f.connect(a);a.connect(out);s.start(t,Math.random()*1.5,dur+att+.03);endAt=Math.max(endAt,t+att+dur+.05)};
+  osc(f1*kx,p.kw,kd,.62,f1,kt,.0008,body);osc(f1*2,'triangle',kd*.35,.18,f1*1.4983,kt,.0008,body);
+  ns(.014,kcl*br,'bandpass',3200,.9,.0004);osc(900,'triangle',.01,.15*kcl*br,200,.004,.0003);
+  osc(f1*3.3,'sine',.075,kb*br,f1*1.45,.012,.0006,body);osc(f1*8,'triangle',.032,kb*.45*br,f1*3,.008,.0004,body);ns(.024,.55*kb*br,'bandpass',1700,1.1,.0005);
+  try{window.GLCTC_PUNCH&&GLCTC_PUNCH.duck(t,vel,kd)}catch(e){}
+  return endAt-t};
  function voice(v,vel=.8,when,opt){
   try{if(!opt&&window.GLCTC_HUMAN9)vel=Math.max(.02,Math.min(1,vel*GLCTC_HUMAN9(v)))}catch(e){}   /* v160 */
   const c=opt?opt.ctx:ctx(),t=opt?.002:Math.max((when??0)+(when!=null&&window.GLCTC_FEEL?GLCTC_FEEL(GLCTC_ROLE09(v),vel):0),c.currentTime+GLCTC_LEAD()),b=opt?null:getBus(c),ch0=opt?{level:1,pan:0,tone:0,delay:0,reverb:0}:(S.channels[v]||{level:1,pan:0,tone:0,delay:0,reverb:0});
@@ -4866,15 +4879,16 @@ const tune=n=>{try{window.GLCTC_TUNING&&GLCTC_TUNING.attach(n)}catch(e){}return 
 const WAVES=[['sine'],['triangle'],['sine','triangle'],['sine','square']];   /* v99: SOFT SQR keeps a sine core */
 /* mono voice with glide / legato: a slid note re-pitches the sounding voice instead of retriggering */
 function noteAt(m,vel,when,dur,slide){const a=chain(),c=a.c,p=S.p,t=Math.max(when||0,c.currentTime+GLCTC_LEAD()),f=hz(m+12*p.oct),len=Math.max(.05,dur||.25);
+ const CM=window.__juSubFold?(()=>{let k=1;while(f*k<40)k*=2;while(f*k>=80)k/=2;return k})():1;   /* JUMP UP SUB v1: the sine core folds into 40-80 Hz on every note; the lead layers keep their pitch */
  if(window.GLCTC_SUBCOMP)vel=window.GLCTC_SUBCOMP(f,vel);
- if(voice&&voice.end>t+.01&&slide&&voice.c===c){const g=Math.max(.01,p.glide||.06);voice.oscs.forEach(o=>{o.x.frequency.cancelScheduledValues(t);o.x.frequency.setValueAtTime(o.x.frequency.value||f*o.mul,t);o.x.frequency.exponentialRampToValueAtTime(f*o.mul,t+g)});
+ if(voice&&voice.end>t+.01&&slide&&voice.c===c){const g=Math.max(.01,p.glide||.06);voice.oscs.forEach(o=>{const fm=f*o.mul*(o.core?CM:1);o.x.frequency.cancelScheduledValues(t);o.x.frequency.setValueAtTime(o.x.frequency.value||fm,t);o.x.frequency.exponentialRampToValueAtTime(fm,t+g)});
   {const vg=voice.g.gain,sus=Math.max(.0002,cl(vel??.9,.05,1)*Math.max(p.s,.35));if(vg.cancelAndHoldAtTime)vg.cancelAndHoldAtTime(t);else{vg.cancelScheduledValues(t);vg.setValueAtTime(sus,t)}vg.linearRampToValueAtTime(sus,t+.012)}   /* v104: a slide re-opens the level - a slid note after a finished release used to stay silent (and every note after it) */
   const rel=t+len;voice.g.gain.cancelScheduledValues(rel);voice.g.gain.setTargetAtTime(.0001,rel,Math.max(.01,p.r/4));voice.oscs.forEach(o=>{try{o.x.stop(rel+p.r*1.5+.1)}catch(e){}});voice.end=rel+p.r*1.5;return}
  const recordedSub=S.preset==='Genuine Psychopaths Sub' && p.wave===0;
  const LSIG=[recordedSub,p.lsaw>0,p.lsqr>0,p.ltri>0,p.lpoly>0,p.pdet,p.loct].join();
  if(voice&&voice.end>t+.01&&voice.w===p.wave&&voice.s2===(p.sub2>0)&&voice.L===LSIG&&voice.c===c){   /* v97 CPU: mono retrigger - reuse the running oscillators, no new nodes per note */
   const vg=voice.g.gain,v=cl(vel??.9,.05,1),sus=Math.max(.0002,v*p.s),rel=t+len,end=rel+p.r*1.5+.05;
-  voice.oscs.forEach(o=>{const f0=f*o.mul,fr=o.x.frequency;fr.cancelScheduledValues(t);if(p.glide>.08&&!p.penv){fr.setValueAtTime(Math.max(10,fr.value||f0),t);fr.exponentialRampToValueAtTime(f0,t+p.glide)}else{fr.setValueAtTime(f0*Math.pow(2,(p.penv||0)/12),t);if(p.penv)fr.exponentialRampToValueAtTime(f0,t+Math.max(.005,p.ptime))}try{o.x.stop(end)}catch(e){}});
+  voice.oscs.forEach(o=>{const f0=f*o.mul*(o.core?CM:1),fr=o.x.frequency;fr.cancelScheduledValues(t);if(p.glide>.08&&!p.penv){fr.setValueAtTime(Math.max(10,fr.value||f0),t);fr.exponentialRampToValueAtTime(f0,t+p.glide)}else{fr.setValueAtTime(f0*Math.pow(2,(p.penv||0)/12),t);if(p.penv)fr.exponentialRampToValueAtTime(f0,t+Math.max(.005,p.ptime))}try{o.x.stop(end)}catch(e){}});
   if(vg.cancelAndHoldAtTime)vg.cancelAndHoldAtTime(t);else{vg.cancelScheduledValues(t);vg.setValueAtTime(sus,t)}
   vg.linearRampToValueAtTime(v,t+Math.max(.004,p.a));vg.setTargetAtTime(sus,t+Math.max(.004,p.a),Math.max(.01,p.d/3));vg.setValueAtTime(sus,rel);vg.setTargetAtTime(.0001,rel,Math.max(.01,p.r/4));voice.end=end;return}
  const g=c.createGain(),oscs=[],v=cl(vel??.9,.05,1),types=WAVES[p.wave]||WAVES[0];
@@ -4890,8 +4904,8 @@ function noteAt(m,vel,when,dur,slide){const a=chain(),c=a.c,p=S.p,t=Math.max(whe
    if(!a.genuineWave)a.genuineWave=c.createPeriodicWave(new Float32Array([0, 1.0, -0.0183, 0.0371, -0.0013, -0.0325, -0.0005, 0.0048, -0.0024, 0.002, 0.0005, 0.0026, -0.0044]),new Float32Array([0, 0.0, -0.0022, -0.0368, -0.0076, 0.0117, 0.0004, -0.0038, -0.0008, 0.0013, -0.0001, -0.0, 0.0045]));
    x.setPeriodicWave(a.genuineWave);
   }
-  const f0=f*mul,fs=f0*Math.pow(2,(p.penv||0)/12);x.frequency.setValueAtTime(fs,t);if(p.penv)x.frequency.exponentialRampToValueAtTime(f0,t+Math.max(.005,p.ptime));
-  const og=c.createGain();og.gain.value=lv;x.connect(og);og.connect(vS);x.start(t);oscs.push({x,mul})};
+  const f0=f*mul*CM,fs=f0*Math.pow(2,(p.penv||0)/12);x.frequency.setValueAtTime(fs,t);if(p.penv)x.frequency.exponentialRampToValueAtTime(f0,t+Math.max(.005,p.ptime));
+  const og=c.createGain();og.gain.value=lv;x.connect(og);og.connect(vS);x.start(t);oscs.push({x,mul,core:1})};
  types.forEach((ty,i)=>mk(ty,1,(ty==='square'?.42:1)/types.length));if(p.sub2>0)mk('sine',.5,p.sub2);
  const pk=v,sus=Math.max(.0002,pk*p.s),rel=t+len;
  g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(pk,t+Math.max(.002,p.a));g.gain.setTargetAtTime(sus,t+Math.max(.002,p.a),Math.max(.01,p.d/3));
@@ -10247,7 +10261,7 @@ function composerFX(genre,on=true){
   recipe[k]=recipe[k].filter(f=>!(f&&(f.type==='comp'||f.type==='width'||(f.type==='peq'&&!JU))))}}catch(e){}
  /* FIXED v1: modules carry NO composer FX - drive, space, width, dynamics and tone all come from the group buses + the master,
     the same for every song. (Your own manually added module FX are left alone; the strip low-cuts below are free filters.) */
- if(!/^(dnb|jungle)$/.test(genre))for(const k in recipe){if(Array.isArray(recipe[k]))recipe[k]=[]}   /* dnb / jungle keep their own channel character (saturation, chorus, dub echoes) on top of the buses */
+ if(!/^(dnb)$/.test(genre))for(const k in recipe){if(Array.isArray(recipe[k]))recipe[k]=[]}   /* JUMP UP MIX v1: jungle / jump up is bus-first like techno - no stacked per-channel chains */   /* dnb / jungle keep their own channel character (saturation, chorus, dub echoes) on top of the buses */
  /* v97 LOW-END SPLIT: the 30LEE hands its bottom octave to SUB-01 so they don't fight - done on the strip's own low-cut
     (no extra nodes, zero CPU). The 808 styles keep a full-range 30LEE; the SUB strip cuts sub-sonic rumble at 26 Hz. */
  try{const nw=!/^(trap|drill|south|westcoast|eastcoast|hiphop|ukhiphop|lofi|reggae|ska|meditation|ambient|phonk|amapiano)$/.test(genre||'');
@@ -10304,7 +10318,7 @@ function composerBuses(genre,on){
  /* v151 MEASURED MIX FIX (every genre's drop, stems read at the group-bus outputs): k = kick low-end (dB at the kick's fundamental on
     the DRUMS bus), k2 = kick trim after the drum-bus compressors, b = SUB + BASS buses, m = SYNTHS / INSTRUMENTS / VOCALS buses. Targets: kick 1-2 dB over the bass in club styles,
     level with it in bass-led styles, under it in reggae / ska; music 5-7 dB under the drums. 808 styles lose kick boom, never gain bass. */
- const MIXFIX={"techno":{"k":-2.1,"b":0.0,"m":4.4,"k2":-3.3},"melodictechno":{"k":-1.3,"b":0.0,"m":2.8},"techhouse":{"k":-3.6,"b":0.0,"m":5.5},"hardhouse":{"k":-0.3,"b":0.0,"m":2.3,"k2":-1.4},"trance":{"k":-3.4,"b":0.0,"m":-0.2,"k2":1.5},"psytrance":{"k":-1.8,"b":0.0,"m":2.2,"k2":1.1},"happyhardcore":{"k":-1.7,"b":0.0,"m":0.8},"house":{"k":-2.5,"b":0.0,"m":2.2},"tribalhouse":{"k":-2.4,"b":0.0,"m":-0.5,"k2":-1.0},"garage":{"k":-3.5,"b":0.0,"m":3.3,"k2":-3.1},"pop":{"k":-6.5,"b":0.0,"m":0.8,"k2":-2.1},"synthwave":{"k":-1.7,"b":0.0,"m":1.6},"deephouse":{"k":-0.4,"b":0.0,"m":4.3,"k2":-1.1},"amapiano":{"k":-6.6,"b":0.0,"m":-1.9},"afrohouse":{"k":-6.4,"b":1.9,"m":-1.9},"dnb":{"k":-4.0,"b":0.0,"m":1.0,"k2":1.2},"jungle":{"k":-4.0,"b":0.0,"m":1.1},"liquid":{"k":-2.8,"b":0.0,"m":2.5},"dubstep":{"k":-5.2,"b":0.0,"m":-1.4,"k2":-2.8},"breaks":{"k":-8.2,"b":0.0,"m":0.6},"nuskool":{"k":-4.2,"b":0.0,"m":-2.4},"electro":{"k":-6.9,"b":3.0,"m":0.7,"k2":-2.2},"hiphop":{"k":-5.9,"b":0.0,"m":-0.6,"k2":-2.0},"eastcoast":{"k":-6.0,"b":0.0,"m":0.4,"k2":-2.2},"westcoast":{"k":-7.1,"b":3.4,"m":-1.0,"k2":2.0},"ukhiphop":{"k":-3.7,"b":0.0,"m":1.4},"lofi":{"k":-1.7,"b":0.0,"m":2.2},"trap":{"k":-6.8,"b":0.0,"m":0.6,"k2":-1.5},"drill":{"k":-7.1,"b":0.0,"m":0.0},"south":{"k":-4.4,"b":0.0,"m":1.2},"phonk":{"k":-7.1,"b":0.0,"m":1.4},"reggae":{"k":-7.0,"b":3.5,"m":2.8},"ska":{"k":-6.5,"b":0.0,"m":-1.8,"k2":-5.0}},MF=soft?{k:0,b:0,m:0}:Object.assign({k:0,b:0,m:0},MIXFIX[g]||MIXFIX[(window.GLCTC_GENRE_PARENT||{})[g]]);
+ const MIXFIX={"techno":{"k":-2.1,"b":0.0,"m":4.4,"k2":-3.3},"melodictechno":{"k":-1.3,"b":0.0,"m":2.8},"techhouse":{"k":-3.6,"b":0.0,"m":5.5},"hardhouse":{"k":-0.3,"b":0.0,"m":2.3,"k2":-1.4},"trance":{"k":-3.4,"b":0.0,"m":-0.2,"k2":1.5},"psytrance":{"k":-1.8,"b":0.0,"m":2.2,"k2":1.1},"happyhardcore":{"k":-1.7,"b":0.0,"m":0.8},"house":{"k":-2.5,"b":0.0,"m":2.2},"tribalhouse":{"k":-2.4,"b":0.0,"m":-0.5,"k2":-1.0},"garage":{"k":-3.5,"b":0.0,"m":3.3,"k2":-3.1},"pop":{"k":-6.5,"b":0.0,"m":0.8,"k2":-2.1},"synthwave":{"k":-1.7,"b":0.0,"m":1.6},"deephouse":{"k":-0.4,"b":0.0,"m":4.3,"k2":-1.1},"amapiano":{"k":-6.6,"b":0.0,"m":-1.9},"afrohouse":{"k":-6.4,"b":1.9,"m":-1.9},"dnb":{"k":-4.0,"b":0.0,"m":1.0,"k2":1.2},"jungle":{"k":-2.0,"b":0.0,"m":1.1},"liquid":{"k":-2.8,"b":0.0,"m":2.5},"dubstep":{"k":-5.2,"b":0.0,"m":-1.4,"k2":-2.8},"breaks":{"k":-8.2,"b":0.0,"m":0.6},"nuskool":{"k":-4.2,"b":0.0,"m":-2.4},"electro":{"k":-6.9,"b":3.0,"m":0.7,"k2":-2.2},"hiphop":{"k":-5.9,"b":0.0,"m":-0.6,"k2":-2.0},"eastcoast":{"k":-6.0,"b":0.0,"m":0.4,"k2":-2.2},"westcoast":{"k":-7.1,"b":3.4,"m":-1.0,"k2":2.0},"ukhiphop":{"k":-3.7,"b":0.0,"m":1.4},"lofi":{"k":-1.7,"b":0.0,"m":2.2},"trap":{"k":-6.8,"b":0.0,"m":0.6,"k2":-1.5},"drill":{"k":-7.1,"b":0.0,"m":0.0},"south":{"k":-4.4,"b":0.0,"m":1.2},"phonk":{"k":-7.1,"b":0.0,"m":1.4},"reggae":{"k":-7.0,"b":3.5,"m":2.8},"ska":{"k":-6.5,"b":0.0,"m":-1.8,"k2":-5.0}},MF=soft?{k:0,b:0,m:0}:Object.assign({k:0,b:0,m:0},MIXFIX[g]||MIXFIX[(window.GLCTC_GENRE_PARENT||{})[g]]);
  /* v214 RE-MEASURED (house + trap drops, group-bus outputs): since v160-v211 the music groups had drifted up level with the
     drums and the drums sat under the bass. Drums +1.5 dB, synths / instruments / vocals -1.5 dB (not in ambient / meditation). */
  const BAL14=soft?0:1.5;if(BAL14)MF.m=(MF.m||0)-BAL14;
@@ -10327,13 +10341,15 @@ function composerBuses(genre,on){
    ins:[peq(300,-2,1,3500,2,.8),comp(-20,3,.005,.15),fx('exciter',{f:5000,drv:.2,mix:.12})]},
   {i:6,free:true},{i:7,free:true}];
  {const ut=d=>({type:'util',p:{gain:+d.toFixed(1),pan:0,mono:0,inv:0}});   /* v151 trims (post auto-mix, so nothing chases them) */
-  if(g==='jungle'){const u=plan[1].ins.find(f=>f.type==='util');if(u)u.p.gain=2.1;plan[1].vol=1}   /* +2 dB on the sub (balance: synths down, drums and sub up) */   /* jungle: SUB bus fader at 0 dB like the other buses; the level it had (-4.9 dB fader, +8 dB gain) now comes from the Gain/Pan/Mono insert at +3.1 dB */
+  const JUMP={sub:-.5,bass:9,synth:4.5,inst:4.5,vox:10,drums:1};   /* JUMP UP MIX v1 (measured in the drops): growl co-leads with the drums, the sub supports ~2 dB under, synths sit under the growl */
+  if(g==='jungle'){const u=plan[1].ins.find(f=>f.type==='util');if(u)u.p.gain=JUMP.sub;else plan[1].ins.push(ut(JUMP.sub));plan[1].vol=1}
+  if(g==='jungle'){plan[2].fx.lc=95;plan[2].ins[0]=peq(300,-1.5,1,1000,4,.8)}   /* JUMP UP MIX v1: the growl hands everything under 95 Hz to the sub and bites at 1 kHz */   /* +2 dB on the sub (balance: synths down, drums and sub up) */   /* jungle: SUB bus fader at 0 dB like the other buses; the level it had (-4.9 dB fader, +8 dB gain) now comes from the Gain/Pan/Mono insert at +3.1 dB */
   if(Math.abs(MF.b)>.05){const s=plan[1].ins.find(f=>f.type==='util');if(s)s.p.gain=+(s.p.gain+MF.b).toFixed(1);else plan[1].ins.push(ut(MF.b));plan[2].ins.push(ut(MF.b))}
-  {const BD=g==='jungle'?8:10,bu=plan[2].ins.find(f=>f.type==='util');if(bu)bu.p.gain=+Math.max(-24,bu.p.gain-BD).toFixed(1);else plan[2].ins.push(ut(-BD))}   /* jungle: BASS bus at +4 dB (the sub lives on it and was 13 dB under the drums) */   /* BASS v1: BASS bus -10 dB (on request) - the bass was eating the master headroom */
+  {const BD=g==='jungle'?0:10,bu=plan[2].ins.find(f=>f.type==='util');if(bu)bu.p.gain=+Math.max(-24,bu.p.gain-BD).toFixed(1);else plan[2].ins.push(ut(-BD))}   /* jungle: BASS bus at +4 dB (the sub lives on it and was 13 dB under the drums) */   /* BASS v1: BASS bus -10 dB (on request) - the bass was eating the master headroom */
   if(Math.abs(MF.m)>.05)[3,4,5].forEach(i=>plan[i].ins.push(ut(MF.m)));
-  if(g==='jungle'){plan[2].ins.push(ut(10.5));plan[3].ins.push(ut(4.5));plan[4].ins.push(ut(4.5));plan[5].ins.push(ut(10))}   /* JUNGLE MIX: everything is balanced to the kick and snare - the bass, synths, instruments and vocals were 12-18 dB under the kick */
+  if(g==='jungle'){plan[2].ins.push(ut(JUMP.bass));plan[3].ins.push(ut(JUMP.synth));plan[4].ins.push(ut(JUMP.inst));plan[5].ins.push(ut(JUMP.vox))}   /* JUNGLE MIX: everything is balanced to the kick and snare - the bass, synths, instruments and vocals were 12-18 dB under the kick */
   {const k2=(MF.k2||0)+SLAM*(boom?3:4);if(Math.abs(k2)>.05)plan[0].ins.push(peq(KF,+k2.toFixed(1),.7,120,0,1))}
-  plan[0].ins.push(fx('clip',{drive:5,ceil:-1,out:-4}));if(g==='jungle')plan[0].ins.push(ut(3))   /* jungle: drums +3 dB after the clipper */
+  plan[0].ins.push(fx('clip',{drive:5,ceil:-1,out:-4}));if(g==='jungle')plan[0].ins.push(ut(JUMP.drums))   /* jump up: drums trim after the clipper */
   {const ID={   /* IDENTITY v1: a few genre touches on the buses - drive where the style lives on it, chorus where it breathes, muffled tape for lo-fi */
     techno:{b:{drv:.3},d:{hc:13000,drv:.08},syf:{hc:6500},inf:{hc:6000}},   /* TECHNO v2 DARK: hats lose their fizz on the drum bus, synths and instruments rolled off up top */
     techhouse:{b:{drv:.2}},psytrance:{b:{drv:.2}},hardhouse:{d:{drv:.14}},
@@ -10389,7 +10405,7 @@ const DREAM_TWEAK={
  techno:{pultec:{hb:0,ha:2.5},hg2:{air:0}},   /* TECHNO v2 DARK: no air lift on the master, a touch of top attenuation */
  trance:{hall224:{dec:3,mix:.08},pultec:{hb:2,hf:6}},melodictechno:{hall224:{dec:2.8,mix:.08}},psytrance:{hall224:{mix:.04,dec:1.6},varimu:{tc:0}},hardhouse:{varimu:{tc:0},hg2:{pent:.4}},
  deephouse:{pultec:{ha:2.5,hb:1},atr:{bump:.45,drv:.35},varimu:{tc:3}},amapiano:{pultec:{ha:2,hb:1},varimu:{tc:3}},garage:{pultec:{hf:5,hb:2}},
- liquid:{hall224:{prog:0,dec:2.4,mix:.07},pultec:{hf:6,hb:2}},jungle:{atr:{speed:0,drv:.35},hg2:{tri:.35},pultec:{hf:3,hb:4.5},massive:{lmf:180,lmg:-3.5,hmf:1800,hmg:4,af:16000,ag:2}}   /* v202: matched to Genuine Psychopaths' spectrum - low-mids scooped, 1-8 kHz forward */,dubstep:{pultec:{lf:1,lb:1,la:3}},electro:{hall224:{prog:2}},
+ liquid:{hall224:{prog:0,dec:2.4,mix:.07},pultec:{hf:6,hb:2}},jungle:{atr:{speed:0,drv:.3},hg2:{tri:.3},pultec:{hf:3,hb:1.5},massive:{lmf:300,lmg:0,hmf:3500,hmg:0,af:16000,ag:.5}}   /* JUMP UP MIX v1: no low-mid scoop (the growl lives there), no 1.8 kHz push, gentle air */,dubstep:{pultec:{lf:1,lb:1,la:3}},electro:{hall224:{prog:2}},
  drill:{pultec:{la:2.5,lb:1},atr:{bump:.1},hall224:{mix:.035}},trap:{pultec:{hf:6,hb:2}},phonk:{atr:{speed:0,drv:.4},hg2:{tri:.4,mix:.28}},westcoast:{hg2:{tri:.35},atr:{bump:.3}},
  eastcoast:{pultec:{ha:2.5}},lofi:{pultec:{ha:3,hb:.5},atr:{speed:0,drv:.55,bias:2,bump:.55,flut:.15},hg2:{tri:.5,mix:.35},hall224:{mix:.07,treb:.8}},
  reggae:{hall224:{prog:2,dec:1.8,mix:.07},pultec:{lb:1.5}},ska:{pultec:{lf:3,lb:0,la:1,hf:3,hb:2},hall224:{prog:1,dec:1.3,mix:.06},atr:{bump:.3}},
@@ -10923,7 +10939,11 @@ document.addEventListener('dragstart',e=>{if(e.target.closest('button,.pad,.vx-p
     /^(reggae|ska|lofi)$/.test(genre)?'roots':/^(ambient|meditation)$/.test(genre)?'none':'bright';
    if(genre==='techno')LY.rave=[1.15,.12,0,.25,0,10,1,450,.1];   /* v185 */
       /* v198 MEASURED: the record's sub is one driven sine (3rd harmonic -15 dB); the saw / square layer 2 octaves up was the 4-bit bleep */   /* v183 jump up: saw + square growl, poly kept narrow (the reference's low growl is mono) */
-   const L=LY[fam];['subLv','lsaw','lsqr','ltri','lpoly','pdet','loct','ltone','ldrive'].forEach((k,i)=>S.setP(k,L[i]))}}catch(e){console.warn('bass sub',e)}
+   const L=LY[fam];['subLv','lsaw','lsqr','ltri','lpoly','pdet','loct','ltone','ldrive'].forEach((k,i)=>S.setP(k,L[i]));
+   /* JUMP UP SUB v1: the sine core sat at 19-30 Hz (below what most speakers play), so only the saw / poly lead layer was heard.
+      Now the sine core folds into 40-80 Hz on every note (where a DnB sub is felt) while the lead layers keep exactly the pitch
+      they had - a clean sine sub under the same lead, in every key. Less harmonic fuzz on the core so it stays a pure sub. */
+   window.__juSubFold=genre==='jungle'?1:0;if(genre==='jungle'){S.setP('harm',.3);S.setP('drive',.22)}}}catch(e){console.warn('bass sub',e)}
  };
  /* while a song plays: the 30LEE is high-passed where SUB-01 takes over */
  let leeHP=null;window.GLCTC_BASS_XOVER=function(subOn){try{const b=window.GLCTC_WSBUSFULL&&GLCTC_WSBUSFULL('lee');if(!b||!b.hp)return;const g808=/^(trap|drill|south|westcoast|eastcoast|hiphop|ukhiphop|lofi|reggae|ska|meditation|ambient|phonk|amapiano)$/.test((document.getElementById('gscGenre')||{}).value||'');const want=on()&&subOn?(false?180:g808?90:140):32;   /* v202 */   /* v183: jump up - the sub owns everything below 180 Hz, the growl sits above (the reference's scooped low-mids) */

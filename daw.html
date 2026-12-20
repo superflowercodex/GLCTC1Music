@@ -7689,8 +7689,10 @@ let MIXBOOST=1;window.GLCTC_MIX={get boost(){return MIXBOOST},set boost(v){MIXBO
  function bus(id){
   if(!audioCtx||!masterGain)return null;let b=BUS[id];if(b&&b.c===audioCtx)return b;
   const c=audioCtx,inn=c.createGain(),hp=c.createBiquadFilter(),vol=c.createGain(),tap=c.createGain(),gate=c.createGain(),pan=c.createStereoPanner(),an=c.createAnalyser();hp.type='highpass';hp.frequency.value=MIXHPF[id]||20;hp.Q.value=.707;
-  an.fftSize=512;inn.channelCount=2;inn.channelCountMode='explicit';inn.channelInterpretation='speakers';inn.connect(hp);hp.connect(vol);let cl2=null;if(id==='sub'){cl2=c.createWaveShaper();const N=2049,cu=new Float32Array(N);for(let i=0;i<N;i++){const x=i/(N-1)*2-1,a=Math.abs(x),y=a<=.62?a:.62+.33*Math.tanh((a-.62)/.33);cu[i]=x<0?-y:y}cl2.curve=cu;cl2.oversample='none';vol.connect(cl2);cl2.connect(tap)}else vol.connect(tap);tap.connect(gate);gate.connect(pan);pan.connect(window.GLCTC_DIRECT?GLCTC_DIRECT(c):masterGain);tap.connect(an);
-  b=BUS[id]={c,in:inn,hp,vol,tap,gate,pan,an,cl:cl2};applyMix();return b;
+  an.fftSize=512;inn.channelCount=2;inn.channelCountMode='explicit';inn.channelInterpretation='speakers';
+  const mst=c.createGain();let g0=0;try{g0=window.GLCTC_GAINSTAGE?+GLCTC_GAINSTAGE.cur(id)||0:0}catch(e){}mst.gain.value=Math.pow(10,g0/20);   /* GAIN STAGE v1: the module's MASTER - first thing on the channel */
+  inn.connect(mst);mst.connect(hp);hp.connect(vol);let cl2=null;if(id==='sub'){cl2=c.createWaveShaper();const N=2049,cu=new Float32Array(N);for(let i=0;i<N;i++){const x=i/(N-1)*2-1,a=Math.abs(x),y=a<=.62?a:.62+.33*Math.tanh((a-.62)/.33);cu[i]=x<0?-y:y}cl2.curve=cu;cl2.oversample='none';vol.connect(cl2);cl2.connect(tap)}else vol.connect(tap);tap.connect(gate);gate.connect(pan);pan.connect(window.GLCTC_DIRECT?GLCTC_DIRECT(c):masterGain);tap.connect(an);
+  b=BUS[id]={c,in:inn,hp,vol,tap,gate,pan,an,cl:cl2,mst,mk:Math.pow(10,-g0/20)};applyMix();return b;
  }
  window.GLCTC_WSBUS=id=>{const b=bus(id);return b?b.in:null};
  window.GLCTC_WSBUSFULL=id=>bus(id);window.GLCTC_MODMIX={list:()=>MODS.map(m=>({id:m.id,name:m.name,col:m.col,track:!!m.track})),get:id=>{const m=MODS.find(x=>x.id===id);if(!m)return null;if(m.track){const t=lpTrack();return t?{vol:t.volume==null?1:t.volume,mute:!!t.mute,solo:!!t.solo}:{vol:1,mute:false,solo:false}}const s=ms(id);return{vol:s.vol,mute:!!s.mute,solo:!!s.solo}},set:(id,k,v)=>{const m=MODS.find(x=>x.id===id);if(!m)return;try{ensureBuses()}catch(e){}if(m.track){const t=lpTrack();if(!t)return;if(k==='vol')t.volume=cl(+v,0,1.25);else t[k]=!!v;try{rebase()}catch(e){}try{renderAll();markDirty()}catch(e){}window.lpLive&&window.lpLive()}else{const s=ms(id);if(k==='vol')s.vol=+v;else s[k]=!!v;applyMix();try{saveSoon()}catch(e){try{save()}catch(_){}}}try{refresh()}catch(e){}}};
@@ -7708,7 +7710,7 @@ let MIXBOOST=1;window.GLCTC_MIX={get boost(){return MIXBOOST},set boost(v){MIXBO
  window.glctcModSolo=anySolo;window.__glctcAudible=id=>{const m=MODS.find(x=>x.id===id);return m?{aud:audible(m),track:!!m.track,mute:ms(id).mute,solo:ms(id).solo,anyS:anySolo(),anyT:anyTrackSolo()}:null};
  {let soloSig='',soloTick=0;setInterval(()=>{try{const P=window.__glctcProject&&__glctcProject();const sig=(P?P.tracks.map(t=>(t.solo?1:0)+''+(t.mute?1:0)).join(''):'')+'|'+MODS.map(m=>m.track?'':((ms(m.id).solo?1:0)+''+(ms(m.id).mute?1:0))).join('');
   if(sig!==soloSig){const first=!soloSig;soloSig=sig;applyMix();if(!first){window.__glctcRebase&&__glctcRebase();window.lpLive&&window.lpLive()}}}catch(e){}},120)}
- function applyMix(){if(!audioCtx)return;const t=audioCtx.currentTime;MODS.forEach(m=>{if(m.track)return;const b=BUS[m.id];if(!b||b.c!==audioCtx)return;const s=ms(m.id);const pn=window.GLCTC_AM_PIN&&window.GLCTC_AM_PIN[AM.genre],pinned=!!(pn&&pn[m.id]!=null&&AM.active&&AM.on);b.vol.gain.setTargetAtTime((pinned?1:s.vol)*(MIXTRIM[m.id]||1)*amGain(m.id),t,.015);b.gate.gain.setTargetAtTime(audible(m)?1:0,t,.012);b.pan.pan.setTargetAtTime(s.pan,t,.015)})}
+ function applyMix(){if(!audioCtx)return;const t=audioCtx.currentTime;MODS.forEach(m=>{if(m.track)return;const b=BUS[m.id];if(!b||b.c!==audioCtx)return;const s=ms(m.id);const pn=window.GLCTC_AM_PIN&&window.GLCTC_AM_PIN[AM.genre],pinned=!!(pn&&pn[m.id]!=null&&AM.active&&AM.on);b.base=(pinned?1:s.vol)*(MIXTRIM[m.id]||1)*amGain(m.id);b.vol.gain.setTargetAtTime(b.base*(b.mk||1),t,.015);   /* GAIN STAGE v1: CHANNEL GAIN = fader x trim x auto-mix x the make-up for the module master */b.gate.gain.setTargetAtTime(audible(m)?1:0,t,.012);b.pan.pan.setTargetAtTime(s.pan,t,.015)})}
 
  /* ---------- v68 AUTO MIX: measures every sound while the song plays and trims it to a balanced level ---------- */
  const AM={on:true,active:false,tdb:{},master:0,hist:{},an:{},mAn:null,mHist:[],mPk:0,buf:new Float32Array(2048),last:0,lastM:0,note:'',lpBase:null,lpSet:null,lpTap:null,genre:'',mt:-14.5};
@@ -10183,6 +10185,41 @@ const FX={
  eq3:{n:'3-Band EQ',cat:'EQ & FILTER',p:[['low','LOW',-15,15,.5,0,fDb],['mid','MID',-15,15,.5,0,fDb],['mf','MID FREQ',200,5000,10,1000,fHz],['high','HIGH',-15,15,.5,0,fDb]],
   make(c){const a=c.createBiquadFilter(),b=c.createBiquadFilter(),d=c.createBiquadFilter();a.type='lowshelf';a.frequency.value=180;b.type='peaking';b.Q.value=.8;d.type='highshelf';d.frequency.value=5500;a.connect(b);b.connect(d);
    return{in:a,out:d,set(p){st(c,a.gain,p.low);st(c,b.gain,p.mid);st(c,b.frequency,p.mf);st(c,d.gain,p.high)}}}},
+ n551:{n:'Inductor EQ 551',cat:'EQ & FILTER',p:[['hpf','HPF 80 Hz',0,1,1,0,v=>v?'ON':'OFF',['OFF','ON']],
+   ['lf','LF FREQ',0,3,1,1,v=>['35','60','100','220'][Math.round(v)]+' Hz',['35 Hz','60 Hz','100 Hz','220 Hz']],['lg','LF GAIN',-15,15,.5,0,fDb],['lpk','LF SHAPE',0,1,1,0,v=>v?'PEAK':'SHELF',['SHELF','PEAK']],
+   ['mf','MID FREQ',0,5,1,3,v=>['200 Hz','350 Hz','700 Hz','1.5k','3k','6k'][Math.round(v)],['200 Hz','350 Hz','700 Hz','1.5 kHz','3 kHz','6 kHz']],['mg','MID GAIN',-15,15,.5,0,fDb],['mq','MID Q',0,1,1,0,v=>v?'HI':'LO',['LO Q','HI Q']],
+   ['hf','HF FREQ',0,1,1,1,v=>v?'16k':'8k',['8 kHz','16 kHz']],['hg','HF GAIN',-15,15,.5,0,fDb],['hpk','HF SHAPE',0,1,1,0,v=>v?'PEAK':'SHELF',['SHELF','PEAK']],['drv','TRANSFORMER',0,1,.01,.3,fPct]],
+  /* NEVE v1: a model of the Rupert Neve Designs 551 inductor EQ - 80 Hz 12 dB/oct high-pass, LF 35/60/100/220 Hz shelf or peak
+     (with the gentle inductor shelf overshoot), a 6-step inductor MID with proportional Q (it narrows as you boost or cut,
+     so big moves stay musical), HF 8/16 kHz shelf or peak, and a custom-transformer stage that saturates the lows first
+     (low-weighted 2nd + 3rd harmonics, ~0.1-1 %), which is where the "thick lows, sweet highs" come from. */
+  make(c){const B=t=>{const f=c.createBiquadFilter();f.type=t;return f},hp=B('highpass'),lf=B('lowshelf'),lx=B('peaking'),md=B('peaking'),hf=B('highshelf'),
+    pe=B('lowshelf'),de=B('lowshelf'),pre=c.createGain(),sh=c.createWaveShaper(),post=c.createGain(),dc=B('highpass');
+   hp.Q.value=.707;pe.frequency.value=de.frequency.value=110;pe.gain.value=6;de.gain.value=-6;dc.frequency.value=7;dc.Q.value=.6;const H=8;pre.gain.value=1/H;post.gain.value=H;
+   hp.connect(lf);lf.connect(lx);lx.connect(md);md.connect(hf);hf.connect(pe);pe.connect(pre);pre.connect(sh);sh.connect(post);post.connect(de);de.connect(dc);let dv=-1;
+   const curve=d=>{const n=8193,a=new Float32Array(n),T=7.5-6*d,e=.018*d;for(let j=0;j<n;j++){const x=(j/(n-1)*2-1)*H;a[j]=(T*Math.tanh(x/T)+e*x*x)/H}return a};
+   return{in:hp,out:dc,set(p){const LF=[35,60,100,220][Math.round(p.lf)|0]||60,MF=[200,350,700,1500,3000,6000][Math.round(p.mf)|0]||1500,HF=p.hf>=.5?16000:8000;
+    st(c,hp.frequency,p.hpf>=.5?80:10);
+    const lg=+p.lg||0,mg=+p.mg||0,hg=+p.hg||0;
+    if(p.lpk>=.5){lf.type='peaking';st(c,lf.frequency,LF);st(c,lf.Q,.7+Math.abs(lg)*.05);st(c,lx.gain,0)}else{lf.type='lowshelf';st(c,lf.frequency,LF*1.4);st(c,lx.frequency,LF*3.3);st(c,lx.Q,.9);st(c,lx.gain,-.14*lg)}
+    st(c,lf.gain,lg);
+    st(c,md.frequency,MF);st(c,md.Q,p.mq>=.5?1.6+Math.abs(mg)*.12:.55+Math.abs(mg)*.05);st(c,md.gain,mg);
+    if(p.hpk>=.5){hf.type='peaking';st(c,hf.frequency,Math.min(HF,c.sampleRate*.42));st(c,hf.Q,.8+Math.abs(hg)*.04)}else{hf.type='highshelf';st(c,hf.frequency,Math.min(HF*.72,c.sampleRate*.4))}
+    st(c,hf.gain,hg);
+    const d=Math.round(Math.max(0,Math.min(1,+p.drv||0))*100)/100;if(d!==dv){dv=d;sh.curve=curve(d)}}}}},
+ meq:{n:'Master Visual EQ',cat:'EQ & FILTER',p:[['lc','LOW CUT',20,300,1,20,v=>v<=20.5?'OFF':fHz(v)],['lsf','LOW SHELF',30,400,1,80,fHz],['lsg','LS GAIN',-12,12,.1,0,fDb],
+   ['b1f','BAND 1',40,2000,1,250,fHz],['b1g','B1 GAIN',-12,12,.1,0,fDb],['b1q','B1 Q',.3,6,.05,.9,fX],['b2f','BAND 2',200,8000,1,1200,fHz],['b2g','B2 GAIN',-12,12,.1,0,fDb],['b2q','B2 Q',.3,6,.05,.9,fX],
+   ['b3f','BAND 3',1000,16000,1,4500,fHz],['b3g','B3 GAIN',-12,12,.1,0,fDb],['b3q','B3 Q',.3,6,.05,.9,fX],['hsf','HIGH SHELF',3000,18000,1,11000,fHz],['hsg','HS GAIN',-12,12,.1,0,fDb],['hc','HIGH CUT',4000,22000,1,22000,v=>v>=21900?'OFF':fHz(v)]],
+  /* MASTER EQ v1: the full-spectrum EQ behind MASTER EQ (composer panel) - low cut, low shelf, three bells, high shelf, high cut. Flat = untouched. */
+  make(c){const B=()=>c.createBiquadFilter(),lc=B(),ls=B(),b1=B(),b2=B(),b3=B(),hs=B(),hc=B();ls.type='lowshelf';b1.type=b2.type=b3.type='peaking';hs.type='highshelf';
+   [lc,ls,b1,b2,b3,hs,hc].reduce((a,n)=>{a.connect(n);return n});
+   return{in:lc,out:hc,set(p){if(p.lc<=20.5){lc.type='peaking';lc.gain.value=0}else{lc.type='highpass';st(c,lc.frequency,p.lc);lc.Q.value=.707}
+    st(c,ls.frequency,p.lsf);st(c,ls.gain,p.lsg);st(c,b1.frequency,p.b1f);st(c,b1.gain,p.b1g);st(c,b1.Q,p.b1q);st(c,b2.frequency,p.b2f);st(c,b2.gain,p.b2g);st(c,b2.Q,p.b2q);
+    st(c,b3.frequency,Math.min(p.b3f,c.sampleRate*.45));st(c,b3.gain,p.b3g);st(c,b3.Q,p.b3q);st(c,hs.frequency,Math.min(p.hsf,c.sampleRate*.45));st(c,hs.gain,p.hsg);
+    if(p.hc>=21900){hc.type='peaking';hc.gain.value=0}else{hc.type='lowpass';st(c,hc.frequency,Math.min(p.hc,c.sampleRate*.45));hc.Q.value=.707}}}}},
+ mixlock:{n:'Mix Lock',cat:'UTILITY',p:[['role','BUS',0,4,1,0,v=>['DRUMS','SUB','BASS','SYNTHS','INSTRUMENTS'][Math.round(v)]||'',['DRUMS','SUB','BASS','SYNTHS','INSTRUMENTS']]],
+  /* NEVE v1 MIX LOCK: holds this bus at the signature balance against the drums in every song (see GLCTC_MIXLOCK) */
+  make(c){const g=c.createGain();let role=-1;return{in:g,out:g,set(p){const r=Math.round(+p.role||0);if(r!==role){role=r;try{window.GLCTC_MIXLOCK&&GLCTC_MIXLOCK.reg(r,g,c)}catch(e){}}}}}},
  peq:{n:'Parametric EQ',cat:'EQ & FILTER',p:[['f1','FREQ 1',30,16000,1,250,fHz],['g1','GAIN 1',-18,18,.5,0,fDb],['q1','Q 1',.2,12,.1,1,fX],['f2','FREQ 2',30,16000,1,3000,fHz],['g2','GAIN 2',-18,18,.5,0,fDb],['q2','Q 2',.2,12,.1,1,fX]],
   make(c){const a=c.createBiquadFilter(),b=c.createBiquadFilter();a.type=b.type='peaking';a.connect(b);return{in:a,out:b,set(p){st(c,a.frequency,p.f1);st(c,a.gain,p.g1);st(c,a.Q,p.q1);st(c,b.frequency,p.f2);st(c,b.gain,p.g2);st(c,b.Q,p.q2)}}}},
  hpf:{n:'Low Cut (High-Pass)',cat:'EQ & FILTER',p:[['f','CUTOFF',20,2000,1,120,fHz],['q','RESO',.5,12,.1,.7,fX],['slope','SLOPE',0,1,1,0,v=>v?'24dB':'12dB',['12 dB','24 dB']]],
@@ -10818,6 +10855,19 @@ function composerBuses(genre,on){
    plan[0].fx.drv=.14;plan[0].fx.hc=15000;plan[2].fx.drv=.12;
    plan[3].ins.splice(1,0,fx('chorus',{rate:.3,depth:.2,mix:.06}));
    plan[4].ins.splice(1,0,fx('chorus',{rate:.4,depth:.2,mix:.06}))}}   /* LEVEL v1: drive 5 / out -4 - the drums had 13-19 dB crest and the clipper at drive 3 never touched them; now it shaves ~4-5 dB off the kick + snare peaks */   /* FIXED v1: the drums slam HERE - a soft clipper on the drum bus only, so the master never has to squash the whole mix for them */   /* SLAM v1: kick +3 dB after the punch compressors, where it is not squashed back */   /* kick trim AFTER the punch compressors (an EQ in front of them is partly undone by the compressor) */
+ {/* NEVE v1: a 551 on every group bus (it takes the place of one parametric, so the tone the mix was measured with stays close) */
+  const N=o=>({type:'n551',p:Object.assign({hpf:0,lf:1,lg:0,lpk:0,mf:3,mg:0,mq:0,hf:1,hg:0,hpk:0,drv:.3},o)});
+  const swap=(P,pred,u)=>{const k=P.ins.findIndex(pred);if(k>=0)P.ins[k]=u;else P.ins.unshift(u)};
+  const isPeq=f=>f.type==='peq'&&!(f.p&&f.p.f2===120&&f.p.g2===0);
+  swap(plan[0],f=>f.type==='peq'&&f.p.f1===200,N({lf:3,lg:1.5,lpk:1,mf:4,mg:2.5,hf:1,hg:1.5,drv:.35}));   /* drums: snare body, crack, silk on the hats, transformer weight on the kick */
+  plan[1].ins.unshift(N({lf:1,lg:1,lpk:1,mf:0,drv:.5}));   /* sub: 60 Hz weight + transformer harmonics so it reads on small speakers */
+  swap(plan[2],isPeq,g==='jungle'?N({lf:3,lg:-1.5,lpk:1,mf:3,mg:3.5,hf:0,hg:.5,drv:.35}):N({lf:3,lg:-2,lpk:1,mf:3,mg:1.5,hf:0,hg:.5,drv:.3}));   /* bass: low-mid mud out, growl / definition at 1.5 kHz */
+  swap(plan[3],isPeq,N({lf:1,lg:0,mf:1,mg:-2,hf:0,hg:1.5,drv:.2}));   /* synths: boxiness out, sweet 8 kHz presence */
+  swap(plan[4],isPeq,N({lf:2,lg:soft?1.5:1,mf:1,mg:-1.5,hf:1,hg:2,drv:.25}));   /* instruments / pads: warm floor, 16 kHz air = lush */
+  /* merge the stacked level trims into one, so every bus has room for the 551 and the lock */
+  plan.forEach(P=>{if(!P.ins)return;let tot=0,first=-1;const keep=[];P.ins.forEach(f=>{if(f.type==='util'&&!f.p.inv&&!f.p.pan){tot+=+f.p.gain||0;if(first<0){first=keep.length;keep.push({type:'util',p:{...f.p}})}else if(f.p.mono)keep[first].p.mono=1}else keep.push(f)});if(first>=0)keep[first].p.gain=+tot.toFixed(1);P.ins=keep});
+  if(!soft&&!window.GLCTC_MIXLOCK_OFF)[0,1,2,3,4].forEach(i=>{if(plan[i]&&plan[i].ins){if(plan[i].ins.length>=MAXFX)plan[i].ins.splice(MAXFX-1);plan[i].ins.push({type:'mixlock',p:{role:i}})}});
+  try{window.GLCTC_MIXLOCK&&GLCTC_MIXLOCK.song(soft||window.GLCTC_MIXLOCK_OFF?null:g)}catch(e){}}
  const clearIns=i=>{const ch=chainOf('bus:'+i,true),keep=ch.filter(f=>!f._composer);ch.splice(0,ch.length,...keep);persist('bus:'+i);rebuild('bus:'+i)};
  plan.forEach(P=>{if(!mine(P.i))return;
   CB_IDS.forEach(id=>{const k='mod:'+id;if(B.routeOf(k)===P.i)B.setRoute(k,null);if((B.sends(k)[P.i]||0)>0)B.setSend(k,P.i,0)});
@@ -10831,6 +10881,55 @@ function composerBuses(genre,on){
  try{fsave()}catch(e){}try{B.sync()}catch(e){}
  if(BS.buses.map(b=>b.name).join('|')!==names0)try{B.rebuild&&B.rebuild()}catch(e){}   /* the MUTE / SOLO pads take the new bus names */
 }
+/* NEVE v1 MIX LOCK - one signature balance for every song: banging drums, big sub, lush music.
+   Each composer group bus ends in a MIX LOCK unit. This controller listens to the buses after their faders, only while the beat
+   is fully in (drops / full sections, never breakdowns), compares SUB+BASS, SYNTHS and INSTRUMENTS with the DRUMS and glides
+   each lock toward the signature target: over the first drop (0.6 dB/s after 4 s of listening) (a song starts from its genre's calibration, so that is
+   usually under 1-2 dB), then very slowly (0.25 dB/s, inaudible). Range +-10 dB. Ambient and meditation are left alone. */
+window.GLCTC_MIXLOCK=(()=>{
+ const TGT={low:0,syn:0,ins:0},FAM={},CAL={};
+ /* NEVE v1 CALIBRATION (measured in every genre's drops with the lock off): TGT = the signature balance against the drums
+    (sub+bass ~2 dB under, synths ~10 dB under, pads / instruments ~11 dB under); FAM = each genre's own target, kept where you
+    signed the genre off; CAL = where a song of that genre starts (where the lock settled in the verification run - it keeps trimming from there). */
+ Object.assign(TGT,{low:-2,syn:-10,ins:-11});Object.assign(FAM,{"techno":{"low":-1,"syn":0,"ins":-3},"house":{"low":-1,"syn":0,"ins":0},"deephouse":{"low":4,"syn":2.5,"ins":-7},"melodictechno":{"low":-1,"syn":1,"ins":2},"techhouse":{"low":-0.8,"syn":0.2,"ins":3.5},"tribalhouse":{"low":-1,"syn":0,"ins":0},"hardhouse":{"low":0.8,"syn":1,"ins":1.4},"hardstyle":{"low":1.4,"syn":5.5,"ins":2.5},"trance":{"low":-2,"syn":2,"ins":2},"psytrance":{"low":-1,"syn":1,"ins":2},"happyhardcore":{"low":1.5,"syn":5.5,"ins":0},"dnb":{"low":1,"syn":0,"ins":-3},"jungle":{"low":4.5,"syn":0,"ins":-4},"liquid":{"low":0,"syn":1,"ins":3},"breaks":{"low":-2.0,"syn":-1,"ins":0},"nuskool":{"low":-0.6,"syn":-1,"ins":-0.5},"electro":{"low":-0.5,"syn":0,"ins":0},"garage":{"low":0,"syn":0,"ins":1},"dubstep":{"low":2,"syn":-1,"ins":-2},"hiphop":{"low":1,"syn":-2,"ins":1},"eastcoast":{"low":1,"syn":-2,"ins":1},"ukhiphop":{"low":1,"syn":-2,"ins":1},"westcoast":{"low":2,"syn":-2,"ins":1},"south":{"low":2,"syn":-2,"ins":1},"drill":{"low":2,"syn":-2,"ins":1},"trap":{"low":2,"syn":-2,"ins":1},"phonk":{"low":2,"syn":-2,"ins":1},"lofi":{"low":-3.0,"syn":-2,"ins":3},"amapiano":{"low":1,"syn":-2,"ins":0},"afrohouse":{"low":-1,"syn":-1,"ins":1},"reggae":{"low":0.6,"syn":-2,"ins":0.7},"ska":{"low":-0.4,"syn":-2.4,"ins":-2},"pop":{"low":-1,"syn":1,"ins":2},"synthwave":{"low":-2,"syn":2,"ins":3}});Object.assign(CAL,{"techno":{"low":6.3,"syn":0.3,"ins":-1.4},"house":{"low":6.5,"syn":-3.0,"ins":0.0},"deephouse":{"low":1.7,"syn":1.6,"ins":1.7},"melodictechno":{"low":9,"syn":6.4,"ins":4.1},"techhouse":{"low":0.0,"syn":0.0,"ins":-0.5},"tribalhouse":{"low":7.7,"syn":1.9,"ins":-1.2},"hardhouse":{"low":-1.0,"syn":-1.5,"ins":-1.5},"hardstyle":{"low":0.0,"syn":-0.2,"ins":-0.1},"trance":{"low":8.0,"syn":6.5,"ins":7.9},"psytrance":{"low":6.1,"syn":1.3,"ins":4.2},"happyhardcore":{"low":-0.1,"syn":-0.2,"ins":0.8},"dnb":{"low":0.8,"syn":-2.2,"ins":1.4},"jungle":{"low":0.3,"syn":-1.4,"ins":1.7},"liquid":{"low":7.5,"syn":0.1,"ins":-6.3},"breaks":{"low":9,"syn":6.2,"ins":7.8},"nuskool":{"low":-2.3,"syn":-0.4,"ins":-1.6},"electro":{"low":4.6,"syn":2.7,"ins":1.3},"garage":{"low":4.3,"syn":0.1,"ins":0.8},"dubstep":{"low":6.4,"syn":2.6,"ins":1.7},"hiphop":{"low":5.4,"syn":3.5,"ins":3.7},"eastcoast":{"low":6.7,"syn":3.6,"ins":-1.4},"ukhiphop":{"low":8.7,"syn":4.1,"ins":2.2},"westcoast":{"low":3.0,"syn":1.0,"ins":1.8},"south":{"low":6.0,"syn":-2.9,"ins":-6.1},"drill":{"low":7.6,"syn":3.7,"ins":1.4},"trap":{"low":9,"syn":1.6,"ins":-2.4},"phonk":{"low":8.0,"syn":2.6,"ins":1.0},"lofi":{"low":7,"syn":5.5,"ins":2.9},"amapiano":{"low":6.7,"syn":6.9,"ins":4.3},"afrohouse":{"low":3.7,"syn":3.3,"ins":0.5},"reggae":{"low":-0.8,"syn":-3.4,"ins":-7.9},"ska":{"low":-0.7,"syn":-2.3,"ins":-3.3},"pop":{"low":3.1,"syn":-2.0,"ins":-5.0},"synthwave":{"low":6.8,"syn":1,"ins":-2.2}});
+ const L={units:[[],[],[],[],[]],corr:{low:0,syn:0,ins:0},g:null,ctx:null,an:null,E:null,gate:0,hold:-99,t:0,on:false,info:''};
+ const dbp=x=>10*Math.log10(x+1e-12),lin=d=>Math.pow(10,d/20);
+ function applyGains(){const m={0:0,1:L.corr.low,2:L.corr.low,3:L.corr.syn,4:L.corr.ins};
+  L.units.forEach((arr,i)=>arr.forEach(g=>{try{g.gain.setTargetAtTime(lin(m[i]||0),g.context.currentTime,.25)}catch(e){}}))}
+ function reg(role,g,c){if(role<0||role>4)return;
+  L.units[role]=L.units[role].filter(x=>{try{return x.context===c&&x!==g}catch(e){return false}}).slice(-1);L.units[role].push(g);   /* keep the newest per context */
+  const m={0:0,1:L.corr.low,2:L.corr.low,3:L.corr.syn,4:L.corr.ins};try{g.gain.value=lin(m[role]||0)}catch(e){}}
+ function song(g){if(!g){L.on=false;L.g=null;L.corr={low:0,syn:0,ins:0};applyGains();return}
+  if(g!==L.g){const k=CAL[g]||{};L.corr={low:+k.low||0,syn:+k.syn||0,ins:+k.ins||0};L.t=0}L.g=g;L.base=null;L.on=true;applyGains()}
+ function taps(){const B=window.GLCTC_BUSES;if(!B||!B.nodes)return null;const N=B.nodes();if(!N||N.length<5||!N[0].pan)return null;const c=N[0].pan.context;L.ctx=c;
+  if(L.an&&L.an.c===c&&L.an.P.every((p,i)=>p===N[i].pan))return L.an;
+  const a=[],sink=c.createGain();sink.gain.value=0;sink.connect(c.destination);   /* analysers pulled through a silent sink, so they always run */
+  for(let i=0;i<5;i++){const x=c.createAnalyser();x.fftSize=4096;try{N[i].pan.connect(x);x.connect(sink)}catch(e){return null}a.push(x)}
+  L.an={c,P:N.slice(0,5).map(n=>n.pan),a,buf:new Float32Array(4096)};L.E=[1e-9,1e-9,1e-9,1e-9,1e-9];return L.an}
+ function target(){const f=FAM[L.g]||{};return{low:TGT.low+(+f.low||0),syn:TGT.syn+(+f.syn||0),ins:TGT.ins+(+f.ins||0)}}
+ function tick(){L.why='off';if(!L.on||window.GLCTC_MIXLOCK_OFF)return;
+  const ST=((document.getElementById('gscStatus')||{}).textContent||'').toUpperCase();L.why='idle';if(!/SECTION/.test(ST))return;   /* only while a song plays */
+  L.why='taps';const T=taps();if(!T||L.ctx.state!=='running')return;L.why='gate';
+  const e=T.a.map(x=>{x.getFloatTimeDomainData(T.buf);let s=0;for(let k=0;k<T.buf.length;k++)s+=T.buf[k]*T.buf[k];return s/T.buf.length});
+  if(e.every(x=>x<1e-11)){L.dead=(L.dead||0)+1;if(L.dead>30){L.an=null;L.dead=0}return}L.dead=0;   /* listening to a dead node (the graph was rebuilt) - re-attach */
+  L.fe=(L.fe||1e-9)+(e[0]-(L.fe||1e-9))*.2;const d=dbp(L.fe);L.hold=d;L.lv=e.map(x=>+dbp(x).toFixed(1));
+  if(d<-42)return;   /* the beat has to be in (half-second drum average) */
+  {const st=ST;const m=st.match(/SECTION\s*\d+\s*\/\s*\d+\s*·\s*([^·]+)/);L.sec=m?m[1].trim():'';if(!m||/INTRO|BUILD|BREAK|OUT|RISE|PRE|FILL|DOWN|BRIDGE|TEASE|LIFT/.test(L.sec))return}   /* drops / choruses / hooks only - builds swell the music on purpose */
+  /* your faders are yours: the lock compares levels as if every fader still sat where the composer put it, and it holds still
+     while you mute or solo a bus */
+  let BS=null;try{BS=GLCTC_BUSES.state().buses}catch(x){}
+  if(BS){if(BS.slice(0,5).some(b=>b&&(b.mute||b.solo)))return;if(!L.base||L.base.g!==L.g)L.base={g:L.g,v:BS.slice(0,5).map(b=>Math.max(1e-4,+b.vol||1))};
+   for(let i=0;i<5;i++){const r=Math.max(1e-4,+(BS[i]&&BS[i].vol)||1)/L.base.v[i];e[i]/=r*r}}
+  const k=.03;for(let i=0;i<5;i++)L.E[i]+=(e[i]-L.E[i])*k;L.t+=.1;
+  if(L.t<4)return;   /* let the averages settle (a drop's first hit has crashes and swells) */
+  const D=dbp(L.E[0]),tg=target(),fast=L.t<14,step=(fast?.6:.25)*.1,dead=fast?.4:.6;
+  const upd=(key,lvl,present)=>{if(!present)return;const err=tg[key]-(lvl-D);if(Math.abs(err)<dead)return;L.corr[key]=Math.max(-10,Math.min(10,L.corr[key]+Math.max(-step,Math.min(step,err))))};
+  upd('low',dbp(L.E[1]+L.E[2]),dbp(L.E[1]+L.E[2])>-60);upd('syn',dbp(L.E[3]),dbp(L.E[3])>-62);upd('ins',dbp(L.E[4]),dbp(L.E[4])>-62);
+  L.info='low '+(dbp(L.E[1]+L.E[2])-D).toFixed(1)+' syn '+(dbp(L.E[3])-D).toFixed(1)+' ins '+(dbp(L.E[4])-D).toFixed(1);
+  applyGains()}
+ setInterval(()=>{try{tick()}catch(e){}},100);
+ return{reg,song,TGT,FAM,CAL,state:()=>({why:L.why,sec:L.sec,g:L.g,on:L.on,corr:{...L.corr},t:+L.t.toFixed(1),info:L.info})};
+})();
 /* v152 DREAM MASTER CHAIN · every composer song loads the full analogue mastering chain on the MASTER channel
    (CHANNEL FX > MASTER), dialled in for its genre:
      Converter In -> Tube Program EQ -> Passive EQ -> Vari-Mu Tube Limiter -> Vintage Hall (parallel) -> Tube Harmonics (parallel)
@@ -10862,10 +10961,10 @@ const DREAM_TWEAK={
  reggae:{hall224:{prog:2,dec:1.8,mix:.07},pultec:{lb:1.5}},ska:{pultec:{lf:3,lb:0,la:1,hf:3,hb:2},hall224:{prog:1,dec:1.3,mix:.06},atr:{bump:.3}},
  synthwave:{hall224:{prog:0,dec:2.8,mix:.1},atr:{speed:0,drv:.4},hg2:{tri:.4}},meditation:{hall224:{dec:5.5,mix:.2},varimu:{thr:-24}}
 };
-const DREAM_OUT={hapiout:{trim:1},comp:{thr:-16,ratio:2,att:.03,rel:.2,mk:0}};   /* LIFT v1: bus glue (2:1, 30 ms attack lets transients through) evens the mix so the +5 dB needs less limiting */   /* the chain trims ~1 dB of sub-sonic energy - the print stage gives it back */
+const DREAM_OUT={n551:{hpf:0,lf:1,lg:1.5,lpk:0,mf:0,mg:-.5,mq:0,hf:1,hg:1.5,hpk:0,drv:.2}/* NEVE v1: master 551 - 60 Hz shelf weight, a soft 200 Hz clean-up (the Pultec trick), 16 kHz silk, transformer glue */,hapiout:{trim:1},comp:{thr:-16,ratio:2,att:.03,rel:.2,mk:0}};   /* LIFT v1: bus glue (2:1, 30 ms attack lets transients through) evens the mix so the +5 dB needs less limiting */   /* the chain trims ~1 dB of sub-sonic energy - the print stage gives it back */
 const DREAM_ORDER=['hapiin','pultec','varimu','comp','hg2','atr','hapiout'];   /* v208 CLEANER MASTER: one EQ -> glue -> harmonics -> tape -> print, then the look-ahead limiter. The second EQ and the hall on the whole mix (which washed the kick and bass) are gone - space comes from the genre's reverb returns */
 function masterRecipe(genre){const base=DREAM_BASE.club,tw={};   /* FIXED v1: one master chain for every song (was 8 genre families + per-genre tweaks) */
- return ['hapiin','pultec','comp','atr','hapiout'].map(   /* FIXED v1: vari-mu (fast 6:1) and tube harmonics removed - one gentle 2:1 glue, tape colour, print */type=>{const p=Object.assign({},DREAM_OUT[type]||{},base[type]||{},tw[type]||{});if(type==='pultec'){p.la=Math.min(+p.la||0,1.5);p.lb=Math.max(+p.lb||0,p.la+1)}if(type==='hapiout'){p.trim=Math.min(+p.trim||0,-.5)}return{type,p}})}   /* the master lifts the low end instead of cutting it */
+ return ['hapiin','n551','comp','atr','meq','hapiout'].map(   /* FIXED v1: vari-mu (fast 6:1) and tube harmonics removed - one gentle 2:1 glue, tape colour, print */type=>{const p=Object.assign({},DREAM_OUT[type]||{},base[type]||{},tw[type]||{});if(type==='pultec'){p.la=Math.min(+p.la||0,1.5);p.lb=Math.max(+p.lb||0,p.la+1)}if(type==='hapiout'){p.trim=Math.min(+p.trim||0,-.5)}return{type,p}})}   /* the master lifts the low end instead of cutting it */
 function composerMaster(genre,on){
  const ch=chainOf('master',true),manual=ch.filter(f=>!f._composer);
  const auto=on?masterRecipe(genre).filter(f=>!manual.some(m=>m.type===f.type&&m.on!==false)).map(f=>({...newFx(f.type),p:{...defP(f.type),...f.p},_composer:true})):[];
@@ -22716,6 +22815,275 @@ section.panel.mine909,section.panel.beatlab{content-visibility:visible!important
   render();return true}
  if(!init()){let t=0;const iv=setInterval(()=>{if(init()||++t>40)clearInterval(iv)},250)}
 })();
+</script>
+<script>
+/* ===== GAIN STAGE v1 + MASTER EQ v1 =================================================================================
+   Mixing the way it is done on analogue gear, in order:
+   1 MODULE MASTERS  every module is brought up as loud as it can go without clipping (peaks held at -6 dBFS, the digital
+                     "hot but safe"). AUTO keeps it there as presets and parts change; a near-clip peak is pulled down at once.
+   2 CHANNEL GAIN    the balance lives on the channel gain (trim x auto-mix x the make-up for the module master), so every
+                     fader can sit home at 0 dB.
+   3 CHANNEL FX      the channel FX sit between the two, so a compressor or saturator always sees the same healthy level
+                     (before this, the sub and 30LEE hit them at +4..+7 dBFS and were clipped inside the chain).
+   4 BUSES           Neve 551 on every bus, Mix Lock holds the signature balance.
+   5 MASTER          551, glue, tape, MASTER EQ (full-spectrum, with MATCH to the signature curve), print, limiter.
+   ================================================================================================================== */
+(()=>{'use strict';
+const $=id=>document.getElementById(id);
+const IDS=['bl','mine','sub','lee','s101','go','ws','ix'];
+const NAMES={bl:'80LA8',mine:'DIVINE09',sub:'SUB-01',lee:'30LEE',s101:'0010110',go:'GALACTIC ONE',ws:'PAD-64',ix:'INSTR DESIGNER'};
+const COLS={bl:'#ffd36a',mine:'#4fd8ff',sub:'#8f6bff',lee:'#ff6eae',s101:'#75e4ff',go:'#40eaff',ws:'#ffb347',ix:'#f2ca70'};
+const PANEL={bl:'beatLabPanel',mine:'mine909Panel',sub:'sub01Panel',lee:'lee303Panel',s101:'s101Panel',go:'galacticOnePanel',ws:'wsPanel',ix:'ixPanel'};
+const TGT=-6,LO=-18,HI=12,LS='glctc1.gainstage.v1';
+const dB=v=>20*Math.log10(Math.max(1e-9,v)),lin=d=>Math.pow(10,d/20),cl=(v,a,b)=>Math.max(a,Math.min(b,v));
+const fmt=d=>(d>=0?'+':'')+d.toFixed(1)+' dB';
+let S={auto:{},man:{},learn:{}};try{const x=JSON.parse(localStorage.getItem(LS)||'null');if(x&&typeof x==='object')S=Object.assign(S,x)}catch(e){}
+let svT=0;const save=()=>{clearTimeout(svT);svT=setTimeout(()=>{try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}},400)};
+const genre=()=>{try{return ($('gscGenre')||{}).value||''}catch(e){return ''}};
+const isAuto=id=>S.auto[id]!==false;
+const R={};IDS.forEach(id=>R[id]={g:null,ring:[],pk:-120,hold:-120,clip:0,an:null,b:null,fast:0});
+const SEED={"techno":{"mine":-11.6,"sub":-16.6,"lee":-17.1,"s101":-16,"go":2.6,"ix":0.8},"house":{"bl":-4.8,"mine":-13.2,"sub":-18,"lee":-9.3,"s101":-15,"go":2.8,"ws":0.4,"ix":0.8},"deephouse":{"mine":-7.8,"sub":-18,"lee":-12.9,"s101":-16.8,"go":0.5},"melodictechno":{"bl":-4,"mine":-18,"sub":-15.9,"lee":-18,"s101":2.5,"go":3.4,"ix":4},"techhouse":{"mine":-12.6,"sub":-11.8,"lee":-6.3,"s101":-0.9,"go":0.7,"ix":0.4},"tribalhouse":{"bl":-17.2,"mine":-17.1,"sub":-15.2,"lee":-15.9,"s101":0.5,"go":6.7,"ws":1.6,"ix":5.6},"hardhouse":{"bl":-4.5,"mine":-15.5,"sub":-17.4,"lee":-15.7,"s101":-14.1,"go":2,"ws":0.8,"ix":1.8},"hardstyle":{"bl":-17.4,"mine":-7.2,"sub":-14,"lee":-18,"s101":-8.7,"go":3.5,"ws":2.1,"ix":3.2},"trance":{"bl":-7.7,"mine":-14.4,"sub":-18,"lee":-14.7,"s101":-14.4,"ws":1.8,"ix":1.6},"psytrance":{"bl":-18,"mine":-16.8,"sub":-12.5,"lee":-15.6,"go":0.4,"ws":2.9,"ix":2.8},"happyhardcore":{"bl":-9.6,"mine":-8.3,"sub":-14,"lee":-15.2,"s101":-14.8,"go":-2.7,"ws":0.6,"ix":6.9},"dnb":{"bl":-14.5,"sub":-11.6,"lee":-12.5,"s101":-11.7,"go":0.9,"ix":4.4},"jungle":{"bl":-18,"sub":-8.3,"lee":-8.4,"s101":-11.8,"go":4.4,"ix":5.2},"liquid":{"bl":-13.7,"mine":-18,"sub":-10.9,"lee":-14,"s101":-5.1,"go":1.9,"ws":3.6,"ix":4},"breaks":{"bl":-16.9,"mine":-11.1,"sub":-10.2,"lee":-17.5,"s101":-12,"ws":6.1,"ix":-6.5},"nuskool":{"bl":-14.6,"mine":-17.6,"sub":-12.8,"lee":-12.6,"s101":-13.4,"go":2.6,"ws":4.2,"ix":-7.9},"electro":{"bl":-11.8,"mine":-4.7,"sub":-9.2,"lee":-4.4,"go":2,"ws":12,"ix":-10.2},"garage":{"bl":-11.8,"mine":-15.3,"sub":-15.1,"lee":-18,"s101":-16.5,"ws":0.4,"ix":4.2},"dubstep":{"bl":-8.6,"mine":-4.8,"sub":-16.6,"lee":-9,"s101":-5.4},"hiphop":{"bl":-18,"sub":-16,"lee":-18,"go":5.5,"ws":1.1,"ix":4.4},"eastcoast":{"bl":-18,"sub":-11.5,"lee":-17.6,"s101":4.2,"go":7.6,"ws":0.5,"ix":3.3},"westcoast":{"bl":-5.4,"mine":-1.8,"sub":-18,"lee":-12,"s101":1.7,"go":3.2},"south":{"bl":-8.9,"mine":-17.8,"sub":-11.1,"lee":-8.7,"s101":2.3,"go":2.2,"ix":6.7},"ukhiphop":{"bl":-16.5,"mine":1,"sub":-11.1,"lee":-10.2,"s101":1.2,"go":8.1,"ws":1.1,"ix":5.3},"drill":{"bl":-11.6,"mine":-15.8,"sub":-10.1,"lee":-15.3,"s101":2.1,"go":11.5,"ws":2.1,"ix":1.6},"trap":{"bl":-8.8,"mine":-17.1,"sub":-14.2,"lee":-10.8,"s101":3.2,"go":1.8,"ws":0.2,"ix":1},"phonk":{"bl":-10.1,"mine":-18,"sub":-10.9,"lee":-12.9,"s101":0.8,"go":8.7,"ws":2,"ix":5.4},"lofi":{"bl":-12.8,"sub":-10.3,"lee":-11.5,"s101":-2.4,"go":0.9,"ws":4.1,"ix":12},"amapiano":{"bl":-17,"sub":-16.4,"lee":-4.5,"s101":7,"go":3.2,"ix":3.7},"afrohouse":{"bl":-14.3,"mine":-17.3,"sub":-11.2,"lee":-16,"s101":3.9,"go":10,"ws":1.7,"ix":7.7},"reggae":{"bl":-18,"mine":-14.6,"sub":-12.5,"lee":-13.1,"s101":-18,"go":5.8,"ws":3.4,"ix":11.7},"ska":{"bl":-10.3,"mine":-6.6,"sub":-9.8,"lee":-5.6,"s101":-4.9,"go":2.6,"ws":1,"ix":3},"pop":{"bl":-17.6,"mine":-10,"sub":-10.4,"lee":-4.9,"s101":-2.8,"go":4.5,"ws":6.6,"ix":-6.7},"synthwave":{"bl":-18,"mine":-17.4,"sub":-9.5,"lee":-14,"s101":-16.2,"go":0.5,"ws":5.4,"ix":9.6}};   /* GAIN STAGE SEED: where AUTO settled for each genre in the calibration run - a first song starts already staged */
+function seedOf(g,id){const v=SEED[g]&&SEED[g][id];return Number.isFinite(v)?v:null}
+function startVal(id){if(!isAuto(id)&&Number.isFinite(+S.man[id]))return +S.man[id];const g=genre(),L=S.learn[g+'|'+id];if(Number.isFinite(L))return L;const z=seedOf(g,id);return z==null?0:z}
+function cur(id){const r=R[id];if(!r)return 0;if(r.g==null)r.g=startVal(id);return r.g}
+function bus(id){try{const b=window.GLCTC_WSBUSFULL&&GLCTC_WSBUSFULL(id);return b&&b.mst?b:null}catch(e){return null}}
+function apply(id){const b=bus(id),r=R[id];if(!b||r.g==null)return;const t=b.c.currentTime;
+ try{b.mst.gain.setTargetAtTime(lin(r.g),t,.03);b.mk=lin(-r.g);if(b.base!=null)b.vol.gain.setTargetAtTime(b.base*b.mk,t,.03)}catch(e){}}
+let sink=null;
+function tap(id){const b=bus(id),r=R[id];if(!b)return null;if(r.an&&r.b===b)return r.an;
+ const c=b.c;if(!sink||sink.context!==c){sink=c.createGain();sink.gain.value=0;sink.connect(c.destination)}
+ const a=c.createAnalyser();a.fftSize=2048;try{b.mst.connect(a);a.connect(sink)}catch(e){return null}   /* the module master's own output: nothing else rewires it */r.an=a;r.b=b;r.buf=new Float32Array(2048);r.ring=[];if(r.g==null)r.g=startVal(id);apply(id);return a}
+let lastG=null,lastLearn=0;
+function tick(){const g=genre();
+ if(g!==lastG){lastG=g;IDS.forEach(id=>{const r=R[id];r.ring=[];if(isAuto(id)){const L=S.learn[g+'|'+id],z=seedOf(g,id);if(Number.isFinite(L))r.g=L;else if(z!=null)r.g=z}apply(id)})}
+ const now=performance.now();
+ IDS.forEach(id=>{const r=R[id],a=tap(id);if(!a)return;let pk=0,ms=0;a.getFloatTimeDomainData(r.buf);for(let i=0;i<r.buf.length;i++){const v=r.buf[i];ms+=v*v;const q=v<0?-v:v;if(q>pk)pk=q}ms/=r.buf.length;
+  const P=dB(pk);r.pk=ms<1e-8?-120:P;r.hold=Math.max(r.pk,r.hold-1.2);if(P>-.1)r.clip=now;
+  if(ms<1e-8||!isAuto(id))return;   /* silent, or you are riding it by hand */
+  r.ring.push(P);if(r.ring.length>60)r.ring.shift();
+  let ng=r.g;
+  if(P>-1)ng=r.g-(P+3);   /* about to clip: straight down to -3 dBFS */
+  else{const M=Math.max(...r.ring),err=TGT-M;if(err<-1)ng=r.g+Math.max(-.3,err*.3);else if(err>1.5&&r.ring.length>=(r.fast>0?8:30))ng=r.g+Math.min(r.fast>0?.6:.1,err*.15)}
+  if(r.fast>0)r.fast--;
+  ng=cl(ng,LO,HI);if(Math.abs(ng-r.g)>.04){r.g=ng;apply(id)}});
+ if(now-lastLearn>5000){lastLearn=now;const G=genre();if(G){IDS.forEach(id=>{const r=R[id];if(isAuto(id)&&r.g!=null&&r.ring.length>=20)S.learn[G+'|'+id]=+r.g.toFixed(1)});save()}}
+}
+setInterval(()=>{try{tick()}catch(e){}},100);
+const API={IDS,NAMES,TGT,cur,
+ set(id,d){const r=R[id];if(!r)return;S.auto[id]=false;S.man[id]=+cl(d,LO,HI).toFixed(1);r.g=S.man[id];apply(id);save()},
+ setAuto(id,on){S.auto[id]=!!on;if(on){R[id].ring=[];R[id].fast=60}save()},
+ auto:isAuto,
+ stageAll(){IDS.forEach(id=>{S.auto[id]=true;const r=R[id];r.ring=[];r.fast=80;r.hold=-120});save()},
+ info(id){const r=R[id],b=bus(id);let ch=null,fd=null;try{if(b)ch=dB(b.base*(b.mk||1))}catch(e){}try{const m=GLCTC_MODMIX.get(id);if(m)fd=dB(m.vol)}catch(e){}
+  return{g:r.g==null?startVal(id):r.g,pk:r.pk,hold:r.hold,clip:performance.now()-r.clip<1500,auto:isAuto(id),ch,fd,live:!!b}},
+ fadersHome(){IDS.forEach(id=>{try{GLCTC_MODMIX.set(id,'vol',1)}catch(e){}})}};
+window.GLCTC_GAINSTAGE=API;
+
+/* ---------------------------------------------------------------- styles */
+const css=document.createElement('style');css.textContent=`
+.gstg-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:8px 10px;border-radius:10px;background:linear-gradient(#1d1f26,#121318);border:1px solid #000;box-shadow:inset 0 1px 0 #ffffff12}
+.gstg-bar b{font:900 10px/1 system-ui,sans-serif;letter-spacing:.16em;color:#fff;white-space:nowrap}
+.gstg-meter{position:relative;flex:1 1 160px;min-width:120px;height:14px;border-radius:7px;background:#050507;box-shadow:inset 0 0 0 1px #000,inset 0 2px 4px #000;overflow:hidden}
+.gstg-meter i.f{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:7px;background:linear-gradient(90deg,#1fd17a,#1fd17a 70%,#ffd23a 86%,#ff3b4a)}
+.gstg-meter i.h{position:absolute;top:0;bottom:0;width:2px;background:#fff;opacity:.85}
+.gstg-meter i.t{position:absolute;top:-2px;bottom:-2px;width:2px;background:#4fd8ff;box-shadow:0 0 6px #4fd8ff}
+.gstg-meter span{position:absolute;right:6px;top:0;font:800 9px/14px system-ui,sans-serif;color:#cfd3e0;text-shadow:0 1px 0 #000}
+.gstg-clip{font:900 9px/1 system-ui,sans-serif;letter-spacing:.1em;padding:4px 6px;border-radius:4px;background:#2a1215;color:#6b3a40}
+.gstg-clip.on{background:#ff2d3f;color:#fff;box-shadow:0 0 10px #ff2d3f}
+.gstg-bar input[type=range]{width:120px;accent-color:#4fd8ff}
+.gstg-val{font:800 12px/1 ui-monospace,monospace;color:#fff;min-width:64px;text-align:right}
+.gstg-btn{padding:6px 10px!important;border-radius:6px!important;border:1px solid #000!important;background:linear-gradient(#3a3b42,#26272c)!important;color:#d6d7e0!important;font:900 10px/1 system-ui,sans-serif!important;letter-spacing:.08em!important;cursor:pointer;min-height:0!important}
+.gstg-btn.on{background:linear-gradient(#1fd17a,#118a4f)!important;color:#fff!important}
+.gstg-btn.big{padding:10px 14px!important;font-size:12px!important}
+.gstg-ov{position:fixed;inset:0;z-index:99999;background:#000b;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:24px 10px}
+.gstg-win{width:min(1100px,100%);background:linear-gradient(#202229,#14151a);border:1px solid #000;border-radius:14px;box-shadow:0 20px 60px #000,inset 0 1px 0 #ffffff14;color:#d9dbe5;font:13px/1.4 system-ui,sans-serif;padding:16px}
+.gstg-win h2{margin:0 0 4px;font:900 16px/1.2 system-ui,sans-serif;letter-spacing:.12em;color:#fff}
+.gstg-win .sub{color:#9da1b2;font-size:12px;margin-bottom:12px}
+.gstg-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:0 0 14px}
+.gstg-step{padding:10px;border-radius:10px;background:#0d0e12;border:1px solid #000;box-shadow:inset 0 1px 0 #ffffff0d}
+.gstg-step .n{font:900 18px/1 system-ui,sans-serif;color:#4fd8ff}.gstg-step .k{font:900 11px/1.2 system-ui,sans-serif;letter-spacing:.1em;color:#fff;margin:4px 0}
+.gstg-step .s{font-size:11px;color:#9da1b2}.gstg-step .ok{font:800 11px/1.3 system-ui,sans-serif;margin-top:6px}
+.gstg-ok{color:#1fd17a}.gstg-warn{color:#ffd23a}.gstg-bad{color:#ff5566}
+.gstg-row{display:grid;grid-template-columns:150px 1fr 70px 190px 64px 80px 70px;gap:10px;align-items:center;padding:7px 8px;border-radius:8px}
+.gstg-row:nth-child(odd){background:#ffffff06}
+.gstg-row.h{font:900 9px/1 system-ui,sans-serif;letter-spacing:.14em;color:#8d91a3;background:none}
+.gstg-row .nm{font:900 11px/1 system-ui,sans-serif;letter-spacing:.08em;color:#fff;display:flex;align-items:center;gap:7px}
+.gstg-row .nm i{width:10px;height:10px;border-radius:3px}
+.gstg-row .mono{font:800 12px/1 ui-monospace,monospace;color:#fff;text-align:right}
+.gstg-row input[type=range]{width:100%;accent-color:#4fd8ff}
+.gstg-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+@media (max-width:760px){.gstg-row{grid-template-columns:110px 1fr 60px;}.gstg-row>*:nth-child(n+4){grid-column:span 1}.gstg-row.h{display:none}}
+.meq-wrap{position:relative;width:100%;height:min(48vh,420px);min-height:260px;border-radius:10px;background:#07080b;border:1px solid #000;box-shadow:inset 0 0 0 1px #ffffff0a;touch-action:none}
+.meq-wrap canvas{position:absolute;inset:0;width:100%;height:100%}
+.meq-bands{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:6px;margin-top:10px}
+.meq-band{padding:8px;border-radius:8px;background:#0d0e12;border:1px solid #000;cursor:pointer}
+.meq-band.sel{outline:2px solid #4fd8ff}
+.meq-band b{display:block;font:900 10px/1 system-ui,sans-serif;letter-spacing:.12em;margin-bottom:5px}
+.meq-band span{font:800 11px/1.3 ui-monospace,monospace;color:#fff}
+.meq-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:#9da1b2;margin:8px 0 0}
+.meq-legend i{display:inline-block;width:18px;height:3px;border-radius:2px;vertical-align:middle;margin-right:5px}
+`;document.head.appendChild(css);
+const E=(t,a,...k)=>{const e=document.createElement(t);if(a)for(const x in a){if(x==='class')e.className=a[x];else if(x==='text')e.textContent=a[x];else if(x.startsWith('on'))e[x]=a[x];else e.setAttribute(x,a[x])}k.forEach(c=>c!=null&&e.append(c));return e};
+const pct=d=>cl((d+48)/48*100,0,100);
+
+/* ---------------------------------------------------------------- MODULE MASTER bar on every module panel */
+const BARS={};
+function barFor(id){const P=$(PANEL[id]);if(!P)return;if(BARS[id]&&P.contains(BARS[id].el)&&P.querySelectorAll(':scope>.gstg-bar').length===1)return;
+ P.querySelectorAll('.gstg-bar').forEach(x=>x.remove());   /* one bar per panel, even if the panel copies its own HTML */
+ const f=E('i',{class:'f'}),h=E('i',{class:'h'}),t=E('i',{class:'t'}),txt=E('span');t.style.left=pct(TGT)+'%';
+ const m=E('div',{class:'gstg-meter',title:'Module output peak. The blue line is the target (-6 dBFS): as loud as it goes without clipping.'},f,h,t,txt);
+ const clip=E('span',{class:'gstg-clip',text:'CLIP'}),val=E('span',{class:'gstg-val'});
+ const sl=E('input',{type:'range',min:LO,max:HI,step:'.5',title:'MODULE MASTER volume (moving it switches AUTO off)'});
+ sl.oninput=()=>{API.set(id,+sl.value)};
+ const au=E('button',{class:'gstg-btn',type:'button',title:'AUTO gain staging: keeps this module as loud as possible without clipping'});au.textContent='AUTO';
+ au.onclick=()=>{API.setAuto(id,!API.auto(id))};
+ const op=E('button',{class:'gstg-btn',type:'button',text:'GAIN STAGE…'});op.onclick=openStage;
+ const el=E('div',{class:'gstg-bar'},E('b',{text:'MODULE MASTER'}),m,clip,sl,val,au,op);
+ P.insertBefore(el,P.firstChild);BARS[id]={el,f,h,txt,clip,val,sl,au}}
+function paintBars(){IDS.forEach(id=>{barFor(id);const B=BARS[id];if(!B||!B.el.offsetParent)return;const I=API.info(id);
+ B.f.style.width=pct(I.pk)+'%';B.h.style.left=pct(I.hold)+'%';B.txt.textContent=I.pk<-90?'—':I.pk.toFixed(1)+' dBFS';
+ B.clip.classList.toggle('on',I.clip);B.val.textContent=fmt(I.g);if(document.activeElement!==B.sl)B.sl.value=I.g;B.au.classList.toggle('on',I.auto)})}
+setInterval(()=>{try{paintBars()}catch(e){}},120);
+
+/* ---------------------------------------------------------------- GAIN STAGE window */
+let stageWin=null;
+function openStage(){if(stageWin){stageWin.ov.remove();stageWin=null}
+ const rows={};const list=E('div');
+ list.append(E('div',{class:'gstg-row h'},E('span',{text:'MODULE'}),E('span',{text:'1 · OUTPUT PEAK (target -6)'}),E('span',{text:'PEAK'}),E('span',{text:'MODULE MASTER'}),E('span',{text:'AUTO'}),E('span',{text:'2 · CH GAIN'}),E('span',{text:'FADER'})));
+ IDS.forEach(id=>{const f=E('i',{class:'f'}),h=E('i',{class:'h'}),t=E('i',{class:'t'});t.style.left=pct(TGT)+'%';
+  const m=E('div',{class:'gstg-meter'},f,h,t),pk=E('span',{class:'mono'}),sl=E('input',{type:'range',min:LO,max:HI,step:'.5'}),v=E('span',{class:'mono'}),au=E('button',{class:'gstg-btn',type:'button',text:'AUTO'}),ch=E('span',{class:'mono'}),fd=E('span',{class:'mono'});
+  sl.oninput=()=>API.set(id,+sl.value);au.onclick=()=>API.setAuto(id,!API.auto(id));
+  const sw=E('div',{style:'display:flex;gap:8px;align-items:center'},sl,v);
+  list.append(E('div',{class:'gstg-row'},E('span',{class:'nm'},(()=>{const i=E('i');i.style.background=COLS[id];return i})(),NAMES[id]),m,pk,sw,au,ch,fd));rows[id]={f,h,pk,sl,v,au,ch,fd}});
+ const st=[1,2,3,4,5].map(()=>E('div',{class:'ok'}));
+ const step=(n,k,s,i)=>E('div',{class:'gstg-step'},E('div',{class:'n',text:n}),E('div',{class:'k',text:k}),E('div',{class:'s',text:s}),st[i]);
+ const steps=E('div',{class:'gstg-steps'},step('1','MODULE MASTERS','Every module as loud as it can go without clipping',0),step('2','CHANNEL GAIN','The balance lives on the gain, faders home at 0 dB',1),
+  step('3','CHANNEL FX','The FX all see the same healthy level',2),step('4','BUSES','Neve 551 on every bus, Mix Lock holds the balance',3),step('5','MASTER','551 · glue · tape · MASTER EQ · limiter',4));
+ const b1=E('button',{class:'gstg-btn big on',type:'button',text:'⚡ STAGE EVERYTHING'});b1.onclick=()=>{API.stageAll();b1.textContent='⚡ STAGING… (play the song)';setTimeout(()=>b1.textContent='⚡ STAGE EVERYTHING',6000)};
+ const b2=E('button',{class:'gstg-btn big',type:'button',text:'⌂ FADERS HOME (0 dB)'});b2.onclick=()=>API.fadersHome();
+ const b3=E('button',{class:'gstg-btn big',type:'button',text:'📈 OPEN MASTER EQ'});b3.onclick=()=>{close();openEq()};
+ const b4=E('button',{class:'gstg-btn big',type:'button',text:'✕ CLOSE'});
+ const win=E('div',{class:'gstg-win'},E('h2',{text:'GAIN STAGE'}),E('div',{class:'sub',text:'Mixed the analogue way, in order. Press play: the meters move, AUTO holds each module at the blue line, and the ticks go green.'}),steps,list,E('div',{class:'gstg-actions'},b1,b2,b3,b4));
+ const ov=E('div',{class:'gstg-ov'},win);ov.onclick=e=>{if(e.target===ov)close()};document.body.append(ov);
+ function close(){clearInterval(iv);ov.remove();stageWin=null}b4.onclick=close;
+ const iv=setInterval(()=>{try{let over=0,live=0,home=0;
+  IDS.forEach(id=>{const I=API.info(id),r=rows[id];r.f.style.width=pct(I.pk)+'%';r.h.style.left=pct(I.hold)+'%';r.pk.textContent=I.pk<-90?'—':I.pk.toFixed(1);r.pk.className='mono '+(I.hold>-1?'gstg-bad':I.hold>-7.5?'gstg-ok':'');
+   if(document.activeElement!==r.sl)r.sl.value=I.g;r.v.textContent=fmt(I.g);r.au.classList.toggle('on',I.auto);r.ch.textContent=I.ch==null?'—':fmt(I.ch);r.fd.textContent=I.fd==null?'—':fmt(I.fd);
+   if(I.pk>-90){live++;if(I.hold>-1)over++}if(I.fd!=null&&Math.abs(I.fd)<.25)home++});
+  st[0].innerHTML=live?(over?`<span class="gstg-bad">● ${over} near clipping - AUTO is pulling them down</span>`:`<span class="gstg-ok">✓ ${live} playing, none clipping</span>`):'<span class="gstg-warn">▶ press play</span>';
+  st[1].innerHTML=home===IDS.length?'<span class="gstg-ok">✓ all faders home at 0 dB</span>':`<span class="gstg-warn">● ${IDS.length-home} fader(s) moved - FADERS HOME resets them</span>`;
+  st[2].innerHTML=live&&!over?'<span class="gstg-ok">✓ fed at -6 dBFS peak</span>':'<span class="gstg-warn">● waiting for step 1</span>';
+  let L=null;try{L=GLCTC_MIXLOCK.state()}catch(e){}st[3].innerHTML=L&&L.on?(L.t>4?`<span class="gstg-ok">✓ locked · ${L.info||''}</span>`:'<span class="gstg-warn">● listens in the first drop</span>'):'<span class="gstg-warn">○ off for this genre</span>';
+  const mq=eqIdx();st[4].innerHTML=mq>=0?'<span class="gstg-ok">✓ MASTER EQ in the chain</span>':'<span class="gstg-warn">● MASTER EQ not in the chain yet - open it to add</span>'}catch(e){}},150);
+ stageWin={ov}}
+
+/* ---------------------------------------------------------------- MASTER EQ window */
+/* the signature: the drop spectrum of the genres you signed off (tech house, nu skool, reggae, ska, hard house, jungle, deep house,
+   happy hardcore, hardstyle), measured on the finished master - energy per band, dB relative to the loudest band */
+const SIG_B=[[20,45],[45,70],[70,120],[120,250],[250,500],[500,1000],[1000,2000],[2000,4000],[4000,8000],[8000,16000]];
+const SIG0=[-6.5,-1.4,-1.9,-5.6,-12.9,-14.6,-16.0,-18.8,-20.3,-23.1];
+/* per genre: genres you signed off (and dark techno, lo-fi) match their OWN measured curve - every song as good as the best of the genre;
+   the rest go half way between their own curve and the signature, so no genre loses its character */
+const SIGG={"techno":[-6.2,0.0,-2.1,-5.2,-14.2,-11.9,-15.5,-21.0,-23.4,-26.1],"house":[-4.5,-0.7,-2.2,-5.9,-13.9,-15.4,-16.0,-19.9,-20.0,-22.0],"deephouse":[-1.1,-1.0,0.0,-6.9,-14.2,-14.8,-15.9,-20.7,-21.3,-24.3],"melodictechno":[-4.5,-0.7,-2.5,-5.6,-12.2,-14.1,-15.8,-19.8,-20.7,-22.2],"techhouse":[-16.5,0.0,-0.2,-3.4,-10.0,-12.8,-12.6,-14.3,-19.2,-22.2],"tribalhouse":[-6.7,-0.7,-2.3,-6.2,-13.9,-16.3,-18.6,-22.8,-22.7,-24.1],"hardhouse":[-6.0,0.0,-2.7,-1.0,-7.2,-6.9,-5.4,-9.3,-12.9,-16.7],"hardstyle":[-9.4,0.0,-8.3,-10.2,-18.0,-17.9,-20.5,-24.3,-26.4,-30.6],"trance":[-17.8,-1.3,-0.9,-4.4,-10.9,-14.8,-15.4,-18.9,-19.9,-22.0],"psytrance":[-7.8,-0.7,-1.9,-5.9,-13.4,-15.6,-16.1,-20.2,-21.5,-23.1],"happyhardcore":[-3.7,-3.1,0.0,-4.5,-13.6,-14.5,-16.2,-19.7,-20.5,-22.7],"dnb":[-5.7,-2.5,-0.9,-6.3,-12.9,-15.9,-18.0,-21.1,-22.6,-25.0],"jungle":[-3.9,0.0,-5.7,-11.6,-17.0,-21.5,-22.5,-22.9,-21.2,-25.8],"liquid":[-11.9,-0.7,-1.5,-5.1,-12.6,-13.6,-16.1,-19.1,-20.9,-23.0],"breaks":[-6.2,-0.7,-2.9,-5.6,-12.2,-13.9,-16.4,-19.4,-21.5,-23.5],"nuskool":[-2.3,-2.8,0.0,-3.8,-11.7,-11.3,-15.0,-18.2,-19.8,-22.6],"electro":[-17.8,-3.3,-0.9,-4.9,-12.4,-13.9,-16.6,-19.2,-19.8,-20.9],"garage":[-3.2,-2.2,-1.0,-4.3,-10.9,-14.1,-15.2,-18.9,-20.1,-22.1],"dubstep":[-4.2,-0.7,-4.1,-8.1,-14.1,-14.0,-17.7,-21.0,-21.5,-23.2],"hiphop":[-4.5,-0.7,-1.5,-6.8,-14.6,-15.4,-18.1,-21.0,-22.2,-25.4],"eastcoast":[-6.2,-0.7,-1.4,-4.8,-12.7,-13.6,-16.7,-20.6,-22.6,-24.4],"westcoast":[-5.0,-1.8,-0.9,-5.6,-12.8,-14.8,-16.4,-19.8,-20.7,-22.2],"south":[-6.9,-1.2,-0.9,-6.3,-14.6,-14.4,-16.7,-20.2,-19.6,-22.0],"ukhiphop":[-10.3,-0.7,-2.1,-4.2,-12.9,-15.3,-17.1,-19.6,-20.1,-23.6],"drill":[-8.8,-1.4,-0.9,-5.9,-14.5,-16.1,-17.9,-19.4,-19.6,-21.4],"trap":[-6.5,-1.2,-0.9,-5.5,-13.9,-15.4,-18.7,-21.6,-21.2,-22.1],"phonk":[-6.5,-1.1,-0.9,-8.0,-14.9,-18.6,-21.0,-22.6,-21.4,-23.1],"lofi":[-8.5,0.0,-2.5,-4.7,-13.8,-11.7,-16.9,-18.3,-21.4,-31.1],"amapiano":[-3.9,-1.2,-0.9,-6.3,-14.5,-18.9,-23.4,-26.0,-24.8,-26.3],"afrohouse":[-3.2,-2.3,-1.0,-6.5,-14.8,-16.9,-18.2,-21.6,-20.8,-22.5],"reggae":[-10.3,-0.8,0.0,-5.7,-14.1,-16.3,-18.0,-21.8,-24.2,-25.1],"ska":[-5.2,-4.9,0.0,-3.3,-10.6,-15.7,-17.9,-18.3,-17.6,-18.3],"pop":[-4.5,-0.7,-2.8,-6.5,-12.9,-14.9,-15.2,-19.1,-21.0,-22.8],"synthwave":[-18.6,-0.7,-3.0,-4.5,-12.2,-15.3,-16.6,-19.4,-20.6,-21.5]};
+const sigFor=()=>{try{return SIGG[($('gscGenre')||{}).value]||SIG0}catch(e){return SIG0}};
+const BANDS=[{k:'lc',n:'LOW CUT',col:'#9aa0b4',f:'lc',g:null,q:null},{k:'ls',n:'LOW SHELF',col:'#8f6bff',f:'lsf',g:'lsg',q:null},{k:'b1',n:'BAND 1',col:'#ff6eae',f:'b1f',g:'b1g',q:'b1q'},
+ {k:'b2',n:'BAND 2',col:'#ffd36a',f:'b2f',g:'b2g',q:'b2q'},{k:'b3',n:'BAND 3',col:'#1fd17a',f:'b3f',g:'b3g',q:'b3q'},{k:'hs',n:'HIGH SHELF',col:'#4fd8ff',f:'hsf',g:'hsg',q:null},{k:'hc',n:'HIGH CUT',col:'#9aa0b4',f:'hc',g:null,q:null}];
+const PR={lc:[20,300],lsf:[30,400],b1f:[40,2000],b2f:[200,8000],b3f:[1000,16000],hsf:[3000,18000],hc:[4000,22000]};
+function eqIdx(){try{return GLCTC_FX.chainOf('master').findIndex(f=>f&&f.type==='meq'&&f.on!==false)}catch(e){return -1}}
+function eqUnit(){let i=eqIdx();if(i<0){try{const ch=GLCTC_FX.chainOf('master');const k=ch.findIndex(f=>f&&f.type==='hapiout');i=GLCTC_FX.add('master','meq');if(k>=0&&i>k){const u=ch.splice(i,1)[0];ch.splice(k,0,u);i=k;GLCTC_FX.rebuild('master')}}catch(e){return null}}
+ const f=GLCTC_FX.chainOf('master')[i];return f?{i,f}:null}
+function eqSet(p){const u=eqUnit();if(!u)return;GLCTC_FX.set('master',u.i,p)}
+function ctx(){try{const b=GLCTC_WSBUSFULL('bl');return b?b.c:null}catch(e){return null}}
+let EQA=null;
+function eqTap(){const c=ctx();if(!c)return null;if(EQA&&EQA.c===c)return EQA;const src=c._limTrim||c._mg;if(!src)return null;
+ const a=c.createAnalyser();a.fftSize=8192;a.smoothingTimeConstant=.82;try{src.connect(a)}catch(e){return null}
+ const sk=c.createGain();sk.gain.value=0;a.connect(sk);sk.connect(c.destination);EQA={c,a,buf:new Float32Array(a.frequencyBinCount)};return EQA}
+function bandEnergy(T){T.a.getFloatFrequencyData(T.buf);const hz=T.c.sampleRate/T.a.fftSize;return SIG_B.map(([lo,hi])=>{let e=0;for(let k=Math.floor(lo/hz);k<Math.ceil(hi/hz)&&k<T.buf.length;k++)e+=Math.pow(10,T.buf[k]/10);return e})}
+/* MATCH: listen to the full sections for ~8 s, compare with the signature, move the EQ half way (max +-3 dB a move, +-6 in all) */
+let matching=null;
+function match(done){const T=eqTap();if(!T){done&&done('Press play first.');return}if(matching)return;const acc=SIG0.map(()=>0);let n=0,t0=performance.now();
+ matching=setInterval(()=>{const st=(($('gscStatus')||{}).textContent||'').toUpperCase();const m=st.match(/SECTION\s*\d+\s*\/\s*\d+\s*·\s*([^·]+)/);
+  const full=!m||!/INTRO|BUILD|BREAK|OUTRO|RISE|PRE|FILL|DOWN|BRIDGE|TEASE|LIFT|OUT/.test(m[1]);
+  if(full){const e=bandEnergy(T);if(e[5]>1e-9){e.forEach((v,i)=>acc[i]+=v);n++}}
+  if(n>=80||performance.now()-t0>40000){clearInterval(matching);matching=null;if(n<20){done&&done('Not enough music heard - play the song into a drop and try again.');return}
+   const SIG=sigFor(),M=acc.map(v=>10*Math.log10(v/n+1e-20)),mx=Math.max(...M),rel=M.map(v=>v-mx),d=SIG.map((s,i)=>s-rel[i]);
+   const ref=(d[3]+d[4]+d[5]+d[6])/4,D=d.map(v=>v-ref),av=(...i)=>i.reduce((a,k)=>a+D[k],0)/i.length;
+   const u=eqUnit();if(!u)return;const p=u.f.p,mv=(k,x)=>+cl((+p[k]||0)+cl(x*.5,-3,3),-6,6).toFixed(1);
+   eqSet({lsf:80,b1f:250,b1q:.8,b2f:1200,b2q:.7,b3f:4500,b3q:.7,hsf:11000,lsg:mv('lsg',av(1,2)),b1g:mv('b1g',av(3,4)),b2g:mv('b2g',av(5,6)),b3g:mv('b3g',av(7,8)),hsg:mv('hsg',av(9))});
+   done&&done('Matched to the signature curve.')}},100)}
+/* AUTO MATCH: once per song, in its first drop */
+let autoOn=true;try{autoOn=localStorage.getItem('glctc1.meq.auto')!=='0'}catch(e){}
+let lastSong=null;
+setInterval(()=>{try{if(!autoOn||matching)return;const u=(()=>{const i=eqIdx();return i>=0?GLCTC_FX.chainOf('master')[i]:null})();if(!u)return;
+ const st=(($('gscStatus')||{}).textContent||'').toUpperCase();const m=st.match(/SECTION\s*\d+\s*\/\s*\d+\s*·\s*([^·]+)/);if(!m)return;
+ if(u._matched)return;if(/INTRO|BUILD|BREAK|OUTRO|RISE|PRE|FILL|DOWN|BRIDGE|TEASE|LIFT|OUT/.test(m[1]))return;
+ u._matched=true;setTimeout(()=>match(),4000)}catch(e){}},500);
+
+let eqWin=null;
+function openEq(){if(eqWin){eqWin.close()}
+ const cv=E('canvas'),wrap=E('div',{class:'meq-wrap'},cv);const bandsEl=E('div',{class:'meq-bands'});let sel=2;const cards=BANDS.map((B,i)=>{const s=E('span'),c=E('div',{class:'meq-band'},(()=>{const b=E('b',{text:B.n});b.style.color=B.col;return b})(),s);c.onclick=()=>{sel=i};bandsEl.append(c);return{c,s}});
+ const msg=E('span',{style:'font-size:12px;color:#9da1b2;align-self:center'});
+ const bm=E('button',{class:'gstg-btn big on',type:'button',text:'🎯 MATCH SIGNATURE'});bm.onclick=()=>{msg.textContent='Listening to the drop…';match(t=>msg.textContent=t)};
+ const ba=E('button',{class:'gstg-btn big',type:'button'});const pa=()=>{ba.textContent=autoOn?'AUTO MATCH EVERY SONG: ON':'AUTO MATCH EVERY SONG: OFF';ba.classList.toggle('on',autoOn)};pa();ba.onclick=()=>{autoOn=!autoOn;try{localStorage.setItem('glctc1.meq.auto',autoOn?'1':'0')}catch(e){}pa()};
+ const bf=E('button',{class:'gstg-btn big',type:'button',text:'⟲ FLAT'});bf.onclick=()=>eqSet({lc:20,lsg:0,b1g:0,b2g:0,b3g:0,hsg:0,hc:22000});
+ const bx=E('button',{class:'gstg-btn big',type:'button',text:'✕ CLOSE'});
+ const legend=E('div',{class:'meq-legend'});legend.innerHTML='<span><i style="background:#4fd8ff"></i>your master now</span><span><i style="background:#ffffff55"></i>peaks</span><span><i style="background:#ffd36a;opacity:.8"></i>target curve for this genre</span><span><i style="background:#fff"></i>EQ curve</span><span>Drag a dot: left/right = frequency, up/down = gain · scroll or pinch = width · double-tap = reset band</span>';
+ const win=E('div',{class:'gstg-win'},E('h2',{text:'MASTER EQ · FULL SPECTRUM'}),E('div',{class:'sub',text:'The last tone shaping before the limiter. Watch the blue spectrum against the gold signature curve, then drag the dots, or press MATCH.'}),wrap,legend,bandsEl,E('div',{class:'gstg-actions'},bm,ba,bf,bx,msg));
+ const ov=E('div',{class:'gstg-ov'},win);ov.onclick=e=>{if(e.target===ov)close()};document.body.append(ov);
+ if(!eqUnit())msg.textContent='Start the audio (press play) to load the master EQ.';
+ const g2=cv.getContext('2d');let raf=0,W=0,H=0,dpr=1;const sm=new Float32Array(600),pkh=new Float32Array(600);sm.fill(-140);pkh.fill(-140);
+ const FMIN=20,FMAX=20000,x2f=x=>FMIN*Math.pow(FMAX/FMIN,x/W),f2x=f=>W*Math.log(f/FMIN)/Math.log(FMAX/FMIN),GR=15,g2y=g=>H/2-g/GR*(H*.42),y2g=y=>(H/2-y)/(H*.42)*GR,s2y=d=>H-(d+100)/90*H;
+ let dummy=null;const resp=(p,c)=>{if(!dummy||dummy.c!==c){const mk=()=>c.createBiquadFilter();dummy={c,n:[mk(),mk(),mk(),mk(),mk(),mk(),mk()]}}const n=dummy.n,N=200,fr=new Float32Array(N),mag=new Float32Array(N),ph=new Float32Array(N),tot=new Float32Array(N);
+  for(let i=0;i<N;i++)fr[i]=FMIN*Math.pow(FMAX/FMIN,i/(N-1));
+  const cfg=[[p.lc<=20.5?'peaking':'highpass',p.lc,.707,0],['lowshelf',p.lsf,.7,p.lsg],['peaking',p.b1f,p.b1q,p.b1g],['peaking',p.b2f,p.b2q,p.b2g],['peaking',p.b3f,p.b3q,p.b3g],['highshelf',p.hsf,.7,p.hsg],[p.hc>=21900?'peaking':'lowpass',p.hc,.707,0]];
+  cfg.forEach(([t,f,q,g],k)=>{const b=n[k];b.type=t;b.frequency.value=Math.min(f,c.sampleRate*.45);b.Q.value=q;b.gain.value=g||0;b.getFrequencyResponse(fr,mag,ph);for(let i=0;i<N;i++)tot[i]+=20*Math.log10(mag[i]||1e-9)});return{fr,tot}};
+ function size(){dpr=window.devicePixelRatio||1;const r=wrap.getBoundingClientRect();W=r.width;H=r.height;cv.width=W*dpr;cv.height=H*dpr;g2.setTransform(dpr,0,0,dpr,0,0)}
+ size();const ro=new ResizeObserver(size);ro.observe(wrap);
+ const pos=(B,p)=>({x:f2x(cl(+p[B.f],FMIN,FMAX)),y:B.g?g2y(+p[B.g]||0):H/2});
+ function draw(){raf=requestAnimationFrame(draw);const u=eqUnit(),p=u?u.f.p:null,c=ctx();g2.clearRect(0,0,W,H);
+  /* grid */g2.font='10px system-ui';g2.lineWidth=1;[30,50,100,200,500,1000,2000,5000,10000,20000].forEach(f=>{const x=f2x(f);g2.strokeStyle='#ffffff10';g2.beginPath();g2.moveTo(x,0);g2.lineTo(x,H);g2.stroke();g2.fillStyle='#6d7184';g2.fillText(f>=1000?f/1000+'k':f,x+3,H-5)});
+  [-12,-6,0,6,12].forEach(g=>{const y=g2y(g);g2.strokeStyle=g===0?'#ffffff30':'#ffffff0c';g2.beginPath();g2.moveTo(0,y);g2.lineTo(W,y);g2.stroke();g2.fillStyle='#6d7184';g2.fillText((g>0?'+':'')+g+' dB',W-38,y-3)});
+  /* spectrum */const T=eqTap();let liveRef=null;
+  if(T){T.a.getFloatFrequencyData(T.buf);const hz=T.c.sampleRate/T.a.fftSize,cols=Math.min(600,Math.floor(W/2));g2.beginPath();
+   for(let i=0;i<cols;i++){const f0=x2f(i/cols*W),f1=x2f((i+1)/cols*W);let e=0,k0=Math.max(1,Math.floor(f0/hz)),k1=Math.max(k0+1,Math.ceil(f1/hz)),n=0;for(let k=k0;k<k1&&k<T.buf.length;k++){e+=Math.pow(10,T.buf[k]/10);n++}
+    const d=n?10*Math.log10(e/n+1e-20):-140;sm[i]=sm[i]+(d-sm[i])*.25;pkh[i]=Math.max(sm[i],pkh[i]-.4);const x=i/cols*W,y=s2y(sm[i]);i?g2.lineTo(x,y):g2.moveTo(x,y)}
+   g2.lineTo(W,H);g2.lineTo(0,H);g2.closePath();const gr=g2.createLinearGradient(0,0,0,H);gr.addColorStop(0,'#4fd8ff66');gr.addColorStop(1,'#4fd8ff05');g2.fillStyle=gr;g2.fill();
+   g2.strokeStyle='#ffffff40';g2.beginPath();for(let i=0;i<cols;i++){const x=i/cols*W,y=s2y(pkh[i]);i?g2.lineTo(x,y):g2.moveTo(x,y)}g2.stroke();
+   /* signature curve, drawn per Hz (band energy / band width) and lined up with your mids */
+   const dens=sigFor().map((s,i)=>s-10*Math.log10(SIG_B[i][1]-SIG_B[i][0])),avg=(lo,hi)=>{let e=0,n=0;for(let i=0;i<cols;i++){const f=x2f((i+.5)/cols*W);if(f>=lo&&f<hi){e+=Math.pow(10,sm[i]/10);n++}}return n?10*Math.log10(e/n+1e-20):-140};
+   const live=avg(250,4000);if(live>-110){const sref=(dens[4]+dens[5]+dens[6]+dens[7])/4;g2.strokeStyle='#ffd36acc';g2.setLineDash([6,5]);g2.lineWidth=2;g2.beginPath();
+    SIG_B.forEach(([lo,hi],i)=>{const x=f2x(Math.sqrt(lo*hi)),y=s2y(live+dens[i]-sref);i?g2.lineTo(x,y):g2.moveTo(x,y)});g2.stroke();g2.setLineDash([]);g2.lineWidth=1}}
+  /* EQ curve + dots */
+  if(p&&c){const R2=resp(p,c);g2.strokeStyle='#fff';g2.lineWidth=2.5;g2.beginPath();for(let i=0;i<R2.fr.length;i++){const x=f2x(R2.fr[i]),y=g2y(cl(R2.tot[i],-GR*1.1,GR*1.1));i?g2.lineTo(x,y):g2.moveTo(x,y)}g2.stroke();g2.lineWidth=1;
+   BANDS.forEach((B,i)=>{const q=pos(B,p);g2.beginPath();g2.arc(q.x,q.y,i===sel?11:8,0,Math.PI*2);g2.fillStyle=B.col;g2.globalAlpha=i===sel?1:.85;g2.fill();g2.globalAlpha=1;g2.strokeStyle='#000';g2.lineWidth=2;g2.stroke();g2.lineWidth=1;
+    g2.fillStyle='#000';g2.font='900 9px system-ui';g2.fillText(String(i+1),q.x-2.5,q.y+3)});
+   BANDS.forEach((B,i)=>{const fv=+p[B.f];let t=(B.k==='lc'&&fv<=20.5)||(B.k==='hc'&&fv>=21900)?'OFF':(fv>=1000?(fv/1000).toFixed(fv>=10000?1:2)+' kHz':Math.round(fv)+' Hz');if(B.g)t+=' · '+fmt(+p[B.g]||0);if(B.q)t+=' · Q '+(+p[B.q]).toFixed(2);cards[i].s.textContent=t;cards[i].c.classList.toggle('sel',i===sel)})}}
+ draw();
+ /* drag the dots */
+ let drag=null;const pts=new Map();
+ const hit=(x,y,p)=>{let best=-1,bd=24*24;BANDS.forEach((B,i)=>{const q=pos(B,p),d=(q.x-x)**2+(q.y-y)**2;if(d<bd){bd=d;best=i}});return best};
+ const xy=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
+ cv.onpointerdown=e=>{const u=eqUnit();if(!u)return;const {x,y}=xy(e);pts.set(e.pointerId,{x,y});if(pts.size===2&&drag!=null){const [a,b]=[...pts.values()];drag.pinch=Math.hypot(a.x-b.x,a.y-b.y);const B=BANDS[drag.i];drag.q0=B.q?+u.f.p[B.q]:null;return}
+  const i=hit(x,y,u.f.p);if(i<0)return;sel=i;drag={i};cv.setPointerCapture(e.pointerId);e.preventDefault()};
+ cv.onpointermove=e=>{if(!drag)return;const u=eqUnit();if(!u)return;const {x,y}=xy(e);pts.set(e.pointerId,{x,y});const B=BANDS[drag.i];
+  if(pts.size===2&&drag.pinch&&B.q){const [a,b]=[...pts.values()],d=Math.hypot(a.x-b.x,a.y-b.y);eqSet({[B.q]:+cl(drag.q0*drag.pinch/Math.max(10,d),.3,6).toFixed(2)});return}
+  const r=PR[B.f],o={[B.f]:Math.round(cl(x2f(x),r[0],r[1]))};if(B.g)o[B.g]=+cl(y2g(y),-12,12).toFixed(1);eqSet(o)};
+ const up=e=>{pts.delete(e.pointerId);if(pts.size===0)drag=null};cv.onpointerup=up;cv.onpointercancel=up;
+ cv.onwheel=e=>{const u=eqUnit();if(!u)return;const B=BANDS[sel];if(!B.q)return;e.preventDefault();eqSet({[B.q]:+cl(+u.f.p[B.q]*(e.deltaY>0?.9:1.1),.3,6).toFixed(2)})};
+ cv.ondblclick=e=>{const u=eqUnit();if(!u)return;const {x,y}=xy(e);const i=hit(x,y,u.f.p);if(i<0)return;const B=BANDS[i],o={};if(B.g)o[B.g]=0;if(B.k==='lc')o.lc=20;if(B.k==='hc')o.hc=22000;eqSet(o)};
+ function close(){cancelAnimationFrame(raf);ro.disconnect();ov.remove();eqWin=null;try{GLCTC_FX.render&&GLCTC_FX.render()}catch(e){}}bx.onclick=close;
+ eqWin={close}}
+window.GLCTC_MASTEREQ={open:openEq,match,signature:()=>({bands:SIG_B,db:sigFor()})};
+window.GLCTC_GAINSTAGE.open=openStage;
+
+/* ---------------------------------------------------------------- buttons in the composer */
+function addButtons(){const a=document.querySelector('.gsc-actions');if(!a||$('gsOpenBtn'))return;
+ const b1=E('button',{id:'gsOpenBtn',type:'button',title:'Gain staging: module masters, channel gain, faders home, buses, master'});b1.textContent='🎚 GAIN STAGE';b1.onclick=openStage;
+ const b2=E('button',{id:'meqOpenBtn',type:'button',title:'Full-spectrum master EQ with live analyser and MATCH to the signature curve'});b2.textContent='📈 MASTER EQ';b2.onclick=openEq;
+ a.append(b1,b2)}
+setInterval(()=>{try{addButtons()}catch(e){}},1000);
+})();
+
 </script>
 </body>
 </html>

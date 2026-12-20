@@ -4346,8 +4346,8 @@ const seqLen=sq=>Math.max(1,(+sq.bars||2))*Math.round(beatsPerBar()*8);
 function recEv(p,semi,vel,at,exact,dur){const t=curT();if(!t)return null;const sq=ensure(t).seq,K=GLCTC_CLOCK,len=seqLen(sq),raw=K.beatAt(at)*8,q=+sq.q||0,tk=exact?Math.round(raw*1000)/1000:q?Math.round(raw/q)*q:Math.round(raw*1000)/1000;let ix=+(((tk%len)+len)%len).toFixed(3);if(ix>=len)ix=0;
  sq.ev=sq.ev.filter(e=>!(e.p===p&&(e.n||0)===(semi||0)&&Math.abs(e.t-ix)<.5));const ev={p,t:ix,v:+(vel==null?1:vel).toFixed(2),d:dur||2};if(semi)ev.n=semi;sq.user=true;if(Math.floor(tk)>=seqTickN)ev.skip=Math.floor(tk);sq.ev.push(ev);markDirty();stepsUi();padsSoon();return{ev,tk:raw}}
 function flashPad(i,at){const b=pads[i];if(!b||!vis())return;const c=audioCtx,ms=c?Math.max(0,(at-c.currentTime)*1000):0;setTimeout(()=>{b.classList.add('hit');clearTimeout(b._ft);b._ft=setTimeout(()=>b.classList.remove('hit'),110)},ms)}
-function seqStart(){const st=window.__glctcStartStep||0;GLCTC_CLOCK.ensureAnchor(st);seqTickN=st*2;seqRun=true;GLCTC_CLOCK.cancel(seqJob);seqJob=GLCTC_CLOCK.every('lp:seq',seqTick)}
-function seqStop(){seqRun=false;GLCTC_CLOCK.cancel(seqJob);seqJob=0;seqLit=-1;stepsUi()}
+function seqStart(){const st=window.__glctcStartStep||0;GLCTC_CLOCK.ensureAnchor(st);seqTickN=st*2;seqRun=true;GLCTC_CLOCK.cancel(seqJob);seqJob=GLCTC_CLOCK.every('lp:seq',seqTick);try{lpxPaint()}catch(e){}}
+function seqStop(){seqRun=false;GLCTC_CLOCK.cancel(seqJob);seqJob=0;seqLit=-1;stepsUi();try{lpxPaint()}catch(e){}}
 function seqTick(){if(!seqRun)return;const t=curT();if(!t)return;const sq=ensure(t).seq,c=ensureAudio(),now=c.currentTime,K=GLCTC_CLOCK,len=seqLen(sq);
  if(K.timeOfBeat(seqTickN/8)<now-.03)seqTickN=Math.ceil(K.beatAt(now+.005)*8-1e-7);
  let g=0;while(K.timeOfBeat(seqTickN/8)<now+K.AHEAD&&g++<128){const sp=K.prepare('lp',seqTickN/8),abs=Math.round(sp.beat*8),ix=((abs%len)+len)%len,t0=K.timeOfBeat(seqTickN/8),td=K.timeOfBeat((seqTickN+1)/8)-t0,sw=ix%4===2?(+sq.sw||0)*td*2:0;
@@ -4358,9 +4358,114 @@ function stepsUi(){const box=$('lpSteps'),bs=$('lpBarsSel');if(!box||!bs)return;
  const key=bars+'|'+seqPage+'|'+(l?l.sel:-1);if(bs._k!==key){bs._k=key;bs.innerHTML='';bs.append(h('label',{textContent:'Step edit · pad '+(l?l.sel+1:'–')+' · bar',style:'margin:0'}));for(let i=0;i<bars;i++){const b=h('button',{className:'tiny'+(i===seqPage?' active':''),textContent:String(i+1)});b.onclick=()=>{seqPage=i;stepsUi()};bs.append(b)}}
  if(box.children.length!==spb){box.innerHTML='';box.style.gridTemplateColumns='repeat('+spb+',minmax(0,1fr))';for(let k=0;k<spb;k++){const b=h('button',{textContent:String(k+1)});b.onclick=()=>toggleStep(k);box.append(b)}}
  [...box.children].forEach((b,k)=>{const t0=(seqPage*spb+k)*2,on=!!(sq&&sq.ev.some(e=>e.p===l.sel&&e.t>=t0&&e.t<t0+2));b.className=(on?'on':'')+(k%4===0?' beat':'')+(seqLit===seqPage*spb+k?' now':'')});
- const inf=$('lpSeqInfo');if(inf)inf.textContent=sq?sq.ev.length+' hits in '+bars+' bar'+(bars>1?'s':'')+(seqRun?' · playing':'')+(seqRec?' · recording':''):''}
+ const inf=$('lpSeqInfo');if(inf)inf.textContent=sq?sq.ev.length+' hits in '+bars+' bar'+(bars>1?'s':'')+(seqRun?' · playing':'')+(seqRec?' · recording':''):'';try{lpxRoll()}catch(e){}}
 function toggleStep(k){const t=curT();if(!t)return toast('Create a looper track first.');const l=ensure(t),sq=l.seq,spb=Math.round(beatsPerBar()*4),t0=(seqPage*spb+k)*2,hit0=sq.ev.filter(e=>e.p===l.sel&&e.t>=t0&&e.t<t0+2);
  sq.user=true;if(hit0.length)sq.ev=sq.ev.filter(e=>!hit0.includes(e));else{sq.ev.push({p:l.sel,t:t0,v:1,d:2});const s=padState(t,l.sel);if(s.proc)trigger(s,0,1,{oneshot:true,dur:s.L.mode==='gate'?.25:null})}markDirty();stepsUi();padsUi()}
+/* ===== LOOPER v2 · PAD SEQUENCER UPGRADE: big transport (PLAY / STOP / REC + BPM + position), running beat + step LEDs,
+   and a PAD ROLL (every pad as a row, every step of the pattern as a column) to see, record and edit the hits ===== */
+let lpxVel=1,lpxAll=false,lpxRaf=0;
+const LPXCOL=i=>'hsl('+((i*47)%360)+',85%,62%)';
+function lpxStyle(){if(document.getElementById('lpxCss'))return;const st=document.createElement('style');st.id='lpxCss';st.textContent=`
+.lpx-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px;margin:6px 0 10px;border:1px solid #2a3a4f;border-radius:12px;background:linear-gradient(180deg,#121b28,#0b121c)}
+.lpx-btn{min-width:96px;height:46px;border-radius:10px;border:2px solid #34506e;background:#16212f;color:#e8f2ff;font:800 15px/1 system-ui,sans-serif;letter-spacing:.06em;cursor:pointer}
+.lpx-btn:hover{filter:brightness(1.2)}
+.lpx-play.on{background:#0f3d24;border-color:#2fe37a;color:#7dffb0;box-shadow:0 0 14px #2fe37a66}
+.lpx-stop{border-color:#5b6b80}
+.lpx-rec.on{background:#4a0d17;border-color:#ff3b5c;color:#ffd0d8;animation:lpxPulse 1s infinite}
+@keyframes lpxPulse{50%{box-shadow:0 0 18px #ff3b5c}}
+.lpx-read{display:flex;flex-direction:column;align-items:center;min-width:86px;padding:4px 10px;border-radius:8px;background:#05090f;border:1px solid #23344a}
+.lpx-read b{font:800 22px/1.1 ui-monospace,monospace;color:#7fd8ff}.lpx-read span{font:600 10px/1.2 system-ui;color:#7d8fa6;letter-spacing:.12em}
+.lpx-beats{display:flex;gap:8px}.lpx-beat{width:22px;height:22px;border-radius:50%;background:#1b2635;border:2px solid #2c3d53;transition:background .05s}
+.lpx-beat.on{background:#ffd447;border-color:#fff3b0;box-shadow:0 0 14px #ffd447}.lpx-beat.one.on{background:#ff5b7a;border-color:#ffc2cf;box-shadow:0 0 14px #ff5b7a}
+.lpx-leds{display:grid;gap:4px;flex:1 1 320px;min-width:240px}.lpx-led{height:14px;border-radius:4px;background:#17212e;border:1px solid #26364a}
+.lpx-led.q{background:#1f2c3d}.lpx-led.on{background:#3ad6ff;border-color:#bff2ff;box-shadow:0 0 10px #3ad6ff}
+.lpx-roll{margin-top:12px;border:1px solid #2a3a4f;border-radius:12px;background:#0a1018;overflow:hidden}
+.lpx-rh{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #1f2d3e;font:800 12px system-ui;letter-spacing:.12em;color:#9fb4cc}
+.lpx-rh .tiny{height:28px}.lpx-rh .tiny.active{background:#1d4a6b;border-color:#3ad6ff;color:#fff}
+.lpx-body{display:flex;max-height:420px;overflow:auto}
+.lpx-names{position:sticky;left:0;z-index:3;background:#0d151f;border-right:1px solid #24354a;flex:0 0 132px}
+.lpx-name{height:30px;display:flex;align-items:center;gap:6px;padding:0 6px;border-bottom:1px solid #152131;cursor:pointer;font:700 12px system-ui;color:#dbe8f7;white-space:nowrap;overflow:hidden}
+.lpx-name.sel{background:#13304a}.lpx-name i{width:10px;height:10px;border-radius:3px;flex:0 0 10px}
+.lpx-name .x{margin-left:auto;opacity:.6;border:0!important;box-shadow:none!important;background:none!important;color:#ff8da1;font-size:13px;cursor:pointer;width:22px!important;min-width:0!important;height:22px!important;padding:0!important}.lpx-name .x:hover{opacity:1}
+.lpx-stop{border-color:#5b6b80!important}
+.lpx-head{height:22px}.lpx-grid{position:relative;flex:1 0 auto}
+.lpx-cols{display:grid;height:22px;border-bottom:1px solid #24354a;position:sticky;top:0;z-index:2;background:#0d151f}
+.lpx-cols div{font:700 10px/22px system-ui;color:#5f7590;padding-left:3px;border-left:1px solid transparent}.lpx-cols div.bar{color:#bcd3ec;border-left-color:#3a5272}
+.lpx-row{display:grid;height:30px;border-bottom:1px solid #152131}
+.lpx-c{border-left:1px solid #121c29;cursor:pointer;position:relative}.lpx-c.beat{border-left-color:#22344a}.lpx-c.bar{border-left:2px solid #3a5272}
+.lpx-c:hover{background:#1a2a3c}.lpx-c.on::after{content:'';position:absolute;inset:4px 2px;border-radius:5px;background:var(--c);opacity:var(--o);box-shadow:0 0 8px var(--c)}
+.lpx-row.sel{background:#0f2133}
+.lpx-ph{position:absolute;top:0;bottom:0;width:3px;background:#fff;box-shadow:0 0 10px #3ad6ff;pointer-events:none;z-index:4;display:none}
+.lpx-hint{padding:6px 10px;font:500 11px system-ui;color:#7d8fa6}
+`;document.head.appendChild(st)}
+function lpxBuild(){const sec=$('lpSteps')&&$('lpSteps').closest('.lp-sec');if(!sec||$('lpxBar'))return!!sec;lpxStyle();
+ const bar=h('div',{id:'lpxBar',className:'lpx-bar'});
+ const play=h('button',{id:'lpxPlay',className:'lpx-btn lpx-play',textContent:'▶ PLAY',title:'Play the pad pattern'}),stop=h('button',{id:'lpxStop',className:'lpx-btn lpx-stop',textContent:'■ STOP',title:'Stop'}),rec=h('button',{id:'lpxRec',className:'lpx-btn lpx-rec',textContent:'● REC',title:'Record: play the pads (or the keys / MIDI) and every hit lands in the pattern below'});
+ play.onclick=()=>{if(!curT())return toast('Create a looper track first.');try{const m=GLCTC_HUB.mods.lp;if(!(m&&m.running()))GLCTC_HUB.toggleFrom('lp')}catch(e){}setTimeout(()=>{if(!seqRun)seqStart();lpxPaint()},120);lpxPaint()};
+ stop.onclick=()=>{try{seqRec=false;GLCTC_HUB.stopFrom('lp')}catch(e){seqStop()}lpxPaint();stepsUi()};
+ rec.onclick=()=>{const b=$('lpSeqRec');if(b)b.click();lpxPaint()};
+ const bpm=h('div',{className:'lpx-read'},h('b',{id:'lpxBpm',textContent:'120'}),h('span',{textContent:'BPM'}));
+ const pos=h('div',{className:'lpx-read'},h('b',{id:'lpxPos',textContent:'1.1.1'}),h('span',{textContent:'BAR · BEAT · STEP'}));
+ const len=h('select',{id:'lpxLen',className:'field',title:'Pattern length'});[1,2,4,8].forEach(n=>len.append(h('option',{value:String(n),textContent:n+(n>1?' bars':' bar')})));
+ len.onchange=()=>{const L=$('lpTransportLength');if(L){L.value=len.value;L.dispatchEvent(new Event('change'))}stepsUi()};
+ const lenBox=h('div',{className:'lpx-read'},len,h('span',{textContent:'PATTERN'}));
+ const beats=h('div',{id:'lpxBeats',className:'lpx-beats'}),leds=h('div',{id:'lpxLeds',className:'lpx-leds'});
+ bar.append(play,stop,rec,bpm,pos,lenBox);   /* LOOPER v2.1: no LEDs - the roll's playhead shows where you are */
+ const first=sec.querySelector('.controls-row');sec.insertBefore(bar,first);const old=$('lpSeqRec');if(old)old.style.display='none';
+ const roll=h('div',{id:'lpxRoll',className:'lpx-roll'});
+ const rh=h('div',{className:'lpx-rh'},h('span',{textContent:'PAD ROLL'}));
+ const lab=h('span',{textContent:'NEW HIT',style:'margin-left:12px;color:#7d8fa6'});rh.append(lab);
+ [['FULL',1],['MED',.7],['SOFT',.42]].forEach(([n,v])=>{const b=h('button',{className:'tiny'+(v===lpxVel?' active':''),textContent:n});b.dataset.v=v;b.onclick=()=>{lpxVel=v;rh.querySelectorAll('button[data-v]').forEach(x=>x.classList.toggle('active',+x.dataset.v===v))};rh.append(b)});
+ const all=h('button',{id:'lpxAll',className:'tiny',textContent:'SHOW ALL 32 PADS',style:'margin-left:auto'});all.onclick=()=>{lpxAll=!lpxAll;all.classList.toggle('active',lpxAll);all.textContent=lpxAll?'SHOW USED PADS':'SHOW ALL 32 PADS';lpxRoll(true)};rh.append(all);
+ const body=h('div',{id:'lpxBody',className:'lpx-body'});
+ roll.append(rh,body,h('div',{className:'lpx-hint',textContent:'16 steps per bar, in time with the other modules · tap a square to add or remove a hit · tap a pad name to select and hear it · ✕ clears that pad · ● REC then play the pads to record live'}));
+ const steps=$('lpSteps');steps.parentNode.insertBefore(roll,steps.nextSibling);
+ steps.style.display='none';const bs=$('lpBarsSel');if(bs)bs.style.display='none';   /* LOOPER v2.1: the pad roll replaces the old one-pad step grid */
+ window.addEventListener('resize',()=>{clearTimeout(lpxRoll._rz);lpxRoll._rz=setTimeout(()=>{try{lpxRoll(true)}catch(e){}},200)});
+ return true}
+function lpxRows(t,l,sq){const P=t.looper.pads||[],n=lpxAll?32:Math.min(32,P.length||32),rows=[];
+ for(let i=0;i<Math.max(n,8);i++){if(i>=32)break;let has=false;try{has=!!padState(t,i).buf}catch(e){}const used=sq.ev.some(e=>e.p===i);if(lpxAll||has||used||i===l.sel||i<8&&!rows.length&&false)rows.push(i)}
+ if(rows.length<8){for(let i=0;i<32&&rows.length<8;i++)if(rows.indexOf(i)<0)rows.push(i);rows.sort((a,b)=>a-b)}
+ return rows}
+function lpxRoll(force){if(!lpxBuild())return;const t=curT(),body=$('lpxBody');if(!body)return;
+ if(!t){body.innerHTML='<div class="lpx-hint">Create a looper track first (＋ CREATE TRACK).</div>';body._k='';return}
+ const l=ensure(t),sq=l.seq,bars=Math.max(1,+sq.bars||2),spb=Math.round(beatsPerBar()*4),cols=bars*spb,rows=lpxRows(t,l,sq),avail=Math.max(300,(body.clientWidth||(body.parentNode&&body.parentNode.clientWidth)||900)-134),CW=Math.max(14,Math.floor(avail/cols));
+ const key=rows.join(',')+'|'+bars+'|'+spb+'|'+l.sel+'|'+CW;
+ if(force||body._k!==key){body._k=key;body.innerHTML='';
+  const names=h('div',{className:'lpx-names'},h('div',{className:'lpx-head',style:'height:22px;border-bottom:1px solid #24354a'}));
+  const grid=h('div',{className:'lpx-grid',style:'width:'+(cols*CW)+'px'});
+  const head=h('div',{className:'lpx-cols',style:'grid-template-columns:repeat('+cols+','+CW+'px)'});
+  for(let c=0;c<cols;c++){const isBar=c%spb===0,isBeat=c%4===0;head.append(h('div',{className:isBar?'bar':'',textContent:isBar?String(c/spb+1):isBeat?'·':''}))}
+  grid.append(head);
+  rows.forEach(p=>{const nm=(t.looper.pads[p]&&t.looper.pads[p].name)||('PAD '+(p+1));
+   const lab=h('div',{className:'lpx-name'+(p===l.sel?' sel':'')},h('i',{style:'background:'+LPXCOL(p)}),h('span',{textContent:(p+1)+' · '+nm}));
+   const x=h('button',{className:'x',textContent:'✕',title:'Clear every hit of this pad'});x.onclick=e=>{e.stopPropagation();const T=curT();if(!T)return;const q=ensure(T).seq;q.ev=q.ev.filter(v=>v.p!==p);q.user=true;markDirty();stepsUi()};lab.append(x);
+   lab.onclick=()=>{const T=curT();if(!T)return;ensure(T).sel=p;try{const s=padState(T,p);if(s.proc)trigger(s,0,lpxVel,{oneshot:true,dur:s.L.mode==='gate'?.25:null})}catch(e){}markDirty();ui();lpxRoll(true)};
+   names.append(lab);
+   const row=h('div',{className:'lpx-row'+(p===l.sel?' sel':''),style:'grid-template-columns:repeat('+cols+','+CW+'px)'});row.dataset.p=p;
+   for(let c=0;c<cols;c++){const cell=h('div',{className:'lpx-c'+(c%spb===0?' bar':c%4===0?' beat':'')});cell.dataset.c=c;cell.style.setProperty('--c',LPXCOL(p));
+    cell.onclick=()=>{const T=curT();if(!T)return;const q=ensure(T).seq,t0=c*2,hit=q.ev.filter(e=>e.p===p&&e.t>=t0&&e.t<t0+2);q.user=true;
+     if(hit.length)q.ev=q.ev.filter(e=>!hit.includes(e));else{q.ev.push({p,t:t0,v:lpxVel,d:2});try{const s=padState(T,p);if(s.proc)trigger(s,0,lpxVel,{oneshot:true,dur:s.L.mode==='gate'?.25:null})}catch(e){}}
+     markDirty();stepsUi();try{padsUi()}catch(e){}};row.append(cell)}
+   grid.append(row)});
+  grid.append(h('div',{id:'lpxPh',className:'lpx-ph'}));
+  body.append(names,grid);body._cw=CW;body._cols=cols}
+ body.querySelectorAll('.lpx-row').forEach(row=>{const p=+row.dataset.p;const cells=row.children;for(let c=0;c<cells.length;c++){const t0=c*2,e=sq.ev.find(v=>v.p===p&&v.t>=t0&&v.t<t0+2);const on=!!e;if(cells[c].classList.contains('on')!==on)cells[c].classList.toggle('on',on);if(on)cells[c].style.setProperty('--o',String(.35+.65*Math.max(0,Math.min(1,e.v==null?1:e.v))))}});
+ const ll=$('lpxLen');if(ll&&ll.value!==String(bars))ll.value=String(bars);lpxPaint()}
+function lpxPaint(){const p=$('lpxPlay'),r=$('lpxRec');if(p)p.classList.toggle('on',!!seqRun);if(r)r.classList.toggle('on',!!seqRec);const b=$('lpxBpm');try{if(b)b.textContent=String(Math.round(GLCTC_CLOCK.bpm))}catch(e){}
+ const spb=Math.round(beatsPerBar()*4),bpb=Math.max(1,Math.round(beatsPerBar())),bx=$('lpxBeats'),lx=$('lpxLeds');
+ if(bx&&bx.children.length!==bpb){bx.innerHTML='';for(let i=0;i<bpb;i++)bx.append(h('div',{className:'lpx-beat'+(i===0?' one':'')}))}
+ if(lx&&lx.children.length!==spb){lx.innerHTML='';lx.style.gridTemplateColumns='repeat('+spb+',1fr)';for(let i=0;i<spb;i++)lx.append(h('div',{className:'lpx-led'+(i%4===0?' q':'')}))}
+ if(seqRun&&!lpxRaf)lpxRaf=requestAnimationFrame(lpxFrame);if(!seqRun)lpxIdle()}
+function lpxIdle(){const ph=$('lpxPh');if(ph)ph.style.display='none';document.querySelectorAll('.lpx-beat.on,.lpx-led.on').forEach(x=>x.classList.remove('on'));const ps=$('lpxPos');if(ps)ps.textContent='1.1.1'}
+function lpxFrame(){lpxRaf=0;if(!seqRun){lpxIdle();return}if(!vis()){lpxRaf=requestAnimationFrame(lpxFrame);return}
+ try{const t=curT();if(t){const sq=ensure(t).seq,K=GLCTC_CLOCK,c=audioCtx,len=seqLen(sq),tk=((K.beatAt(c.currentTime)*8)%len+len)%len,step=Math.floor(tk/2),spb=Math.round(beatsPerBar()*4),bar=Math.floor(step/spb),inBar=step%spb,beat=Math.floor(inBar/4);
+  const lx=$('lpxLeds');if(lx)[...lx.children].forEach((d,i)=>{const on=i===inBar;if(d.classList.contains('on')!==on)d.classList.toggle('on',on)});
+  const bx=$('lpxBeats');if(bx)[...bx.children].forEach((d,i)=>{const on=i===beat&&(tk/2-step)<.9&&(inBar%4)<2;if(d.classList.contains('on')!==on)d.classList.toggle('on',on)});
+  const ps=$('lpxPos');if(ps)ps.textContent=(bar+1)+'.'+(beat+1)+'.'+(inBar%4+1);
+  const body=$('lpxBody'),ph=$('lpxPh');if(body&&ph&&body._cw){ph.style.display='block';const x=tk/2*body._cw;ph.style.left=x+'px';const vw=body.clientWidth-132;if(x<body.scrollLeft||x>body.scrollLeft+vw-20)body.scrollLeft=Math.max(0,x-40)}}}catch(e){}
+ lpxRaf=requestAnimationFrame(lpxFrame)}
+setInterval(()=>{try{if(vis()){if(!$('lpxBar'))lpxRoll(true);lpxPaint()}}catch(e){}},400);
 function loopPad(){const t=curT();if(!t)return null;const l=ensure(t),s=padState(t,l.sel);if(s.proc&&s.L.mode==='loop')return s;if(l.lpad!=null){const q=padState(t,l.lpad);if(q.proc&&q.L.mode==='loop')return q}return null}
 
 /* ---------- wiring ---------- */
@@ -12451,6 +12556,7 @@ function autoCells(secs,genre){
     pad in breakdowns, the sparse line in verses / intros / outros, the main line everywhere else */
  /* ENSEMBLE v1: the big Instrument Designer ensemble plays every drop (full) and carries the breakdowns (pads) in every genre */
  if(c.ix&&!/^(ambient|meditation)$/.test(genre))secs.forEach((s,i)=>{if(s.kind==='drop'&&c.ix[i]<0)c.ix[i]=0;else if(s.kind==='break'&&c.ix[i]<0)c.ix[i]=2});
+ if(c.lp)c.lp=c.lp.map(()=>-1);   /* NO LOOPER v1: the Looper is out of every song (its pads are empty - no sound, just CPU) */
  if(c.vox){const soft=/^(ambient|meditation)$/.test(genre);secs.forEach((s,i)=>{if(c.vox[i]>=0&&c.go&&c.go[i]<0&&!soft)c.go[i]=s.kind==='break'?7:/^(verse|intro|outro)$/.test(s.kind)?2:0});c.vox=c.vox.map(()=>-1)}
  if(genre==='hardhouse')c.sub=c.sub.map((v,i)=>/^(intro|break)$/.test(secs[i].kind)?-1:g('lee',i));   /* HARD HOUSE v2: the sub follows the offbeat bass; out in the intro and breakdown */   /* TECHNO v2: no sub under the DJ intro / outro or the breakdown - it follows the bass line */
  return c;
@@ -12648,7 +12754,7 @@ function prepareStep(id,beat){
  return {on:eff(m,i)>=0,beat:Math.max(0,local-S.starts[i]),section,pattern};
 }
 
-const used=m=>m.k!=='vox'&&st.on[m.k]!==false&&st.cells[m.k].some(v=>+v>=0);   /* NO VOX v1: the vocal module never launches in a song */
+const used=m=>m.k!=='vox'&&m.k!=='lp'&&st.on[m.k]!==false&&st.cells[m.k].some(v=>+v>=0);   /* NO VOX v1 + NO LOOPER v1: the vocal module and the Looper never launch in a song (no sound, saves CPU) */
 /* v12: the composer launches modules with the SAME rule as the Master Controller PLAY (GLCTC_HUB.master):
    in this room and able to play. Per-module "play with master" and bypass ticks do not silently drop a module from the song. */
 const masterCan=mod=>{const h=H();return !!(h&&mod&&h.inRoom(mod)&&!h.bypassed(mod)&&(!mod.can||mod.can()))};
@@ -12827,7 +12933,7 @@ function wsRetune(){try{const a=window.GLCTC_PAD64_PATTERNS;if(!wsKeyTunes||!a||
  const d=a.get();d.tunes=t;a.set(d)}catch(e){console.warn('pad-64 key lock',e)}}
 function applyPresets(force){
  MODS.forEach(m=>{
-  const v=st.presets[m.k];if(!v||(!used(m)&&m.k==='vox'))return;   /* v71: modules left out of the song still get the genre sound, so ticking one back in sounds right */
+  const v=st.presets[m.k];if(!v||m.k==='vox'||m.k==='lp')return;   /* NO VOX / NO LOOPER v1: their presets are not loaded for songs */   /* v71: modules left out of the song still get the genre sound, so ticking one back in sounds right */
   const el=byId(m.preset);if(!el)return;
   if(!Array.from(el.options).some(o=>o.value===v))return;
   if(force||el.value!==v){el.value=v;fire(el)}
@@ -14763,7 +14869,7 @@ async function generate(){
   try{window.GLCTC_BASS_ARCH=designBass(genreKey)}catch(e){console.warn('bass designer',e)}   /* v111 */
   try{const pr=window.GLCTC_PRODUCE&&GLCTC_PRODUCE(genreKey);if(pr&&freshSnd)freshSnd=pr}catch(e){console.warn('produce',e)}   /* v162 */
   try{window.GLCTC_STUDIO&&GLCTC_STUDIO(genreKey)}catch(e){console.warn('studio',e)}   /* v171 */
-  try{window.lpLoadDemo&&window.lpLoadDemo(true,genreKey)}catch(e){}
+  /* NO LOOPER v1: no demo groove loaded for songs */
   try{applySwing(genreKey)}catch(e){}
   try{window.GLCTC_NEW_SONG={genre:genreKey,key:(byId('gscKey')||{}).textContent,bpm:st.bpm,seed:pack?.seed??null,variation:pack?.flavour?.variation??null}}catch(e){}
   status((freshSnd?'✦ BRAND-NEW SONG · LEAD '+freshSnd+' · ':'SONG GENERATED · ')+st.bpm+' BPM · '+(byId('gscKey')?.textContent||'KEY')+' · PRESS PLAY WHEN READY');
@@ -14803,7 +14909,7 @@ async function generate(){
    try{window.GLCTC_BASS_ARCH=designBass(g)}catch(e){console.warn('bass designer',e)}
    try{window.GLCTC_PRODUCE&&GLCTC_PRODUCE(g)}catch(e){}   /* v162 */
    try{window.GLCTC_STUDIO&&GLCTC_STUDIO(g)}catch(e){}   /* v171 */
-   try{window.lpLoadDemo&&window.lpLoadDemo(true,g)}catch(e){}
+   /* NO LOOPER v1: no demo groove loaded for songs */
    try{applySwing(g)}catch(e){}
    window.GLCTC_NEW_SONG={genre:g,key:pack&&pack.name,bpm:st.bpm,seed:pack&&pack.seed,variation:pack&&pack.flavour.variation};const keyOut=byId('gscKey');if(keyOut)keyOut.textContent=String(pack&&pack.name||'C MINOR').toUpperCase();
    status('NEW SONG · '+g.toUpperCase()+' · '+(pack?pack.name:'')+' · '+st.bpm+' BPM · every module is in key and in time · press PLAY');

@@ -18151,7 +18151,8 @@ const LS='glctc1.mastering.v6';   /* v151/v153: learned drives are dropped (comb
 {const F={deephouse:-2.3,jungle:-1.0,oldjungle:-1.0,eastcoast:-3.7,phonk:-3.2,lofi:-4.8,amapiano:-3.6,reggae:-3.7,ska:-2.5,synthwave:-1.9};for(const g in F)if(DRIVE0[g]!=null)DRIVE0[g]=+(DRIVE0[g]+F[g]).toFixed(1)}   /* v151: re-measured starting drives (comb fix, new master chain, new low end) */   /* v107: drill / trap / southern targets changed - old learned drives are dropped */
 for(const g in DRIVE0)DRIVE0[g]=+(DRIVE0[g]+3.7).toFixed(1);   /* LIFT v1: start drives +3.5 dB (the other 1.5 dB comes from the true-peak ceiling) */
 const FIXED_DRIVE=7;
-const MATCH_T=-7,MAX_T=-5;   /* MAX LOUD v2: loudness ceiling for the drops (this meter) - the limiter budget is the real brake */   /* LOUDNESS LOCK v1: the one drop loudness every song is matched to (this meter's short-term reading) */
+const MATCH_T=-7.8,MAX_T=-5;   /* LOUD MATCH v3: the one loud level every song's drops are matched to (this meter) */
+function drumClip(d){try{const ch=GLCTC_FX.chainOf('bus:0');let i=-1;ch.forEach((f,k)=>{if(f&&f.type==='clip')i=k});if(i<0)return;const f=ch[i];if(!f._b0||f._b0.g!==S.genre)f._b0={g:S.genre,drive:+f.p.drive||0,out:+f.p.out||0};const nc=Math.max(0,Math.min(6,(S.clip||0)+d));if(nc===(S.clip||0))return;S.clip=nc;GLCTC_FX.set('bus:0',i,{drive:Math.min(12,f._b0.drive+nc),out:Math.max(-12,f._b0.out-nc)})}catch(e){}}   /* LOUD MATCH v3: turns the DRUMS bus's own soft clipper up (level made up after it) */   /* MAX LOUD v2: loudness ceiling for the drops (this meter) - the limiter budget is the real brake */   /* LOUDNESS LOCK v1: the one drop loudness every song is matched to (this meter's short-term reading) */
 const DRIVE_G={"techno":6.9,"house":6.2,"trap":7.8,"oldjungle":-2.4,"reggae":4.8,"hardstyle":10,"deephouse":8.1,"dnb":3.3,"hiphop":5.3,"pop":7.5,"meditation":5.4,"ambient":8.5,"melodictechno":5.9,"techhouse":7.5,"tribalhouse":6.8,"hardhouse":12.8,"trance":6.9,"psytrance":6.4,"happyhardcore":7,"jungle":0.4,"liquid":9.2,"breaks":7.4,"nuskool":4,"electro":8.9,"garage":7.1,"dubstep":6.4,"eastcoast":7.4,"westcoast":6.6,"south":7.2,"ukhiphop":6.2,"drill":8,"phonk":7,"lofi":7.3,"amapiano":6,"afrohouse":7.1,"ska":6.1,"synthwave":10.2,"chakra:0":4.5,"chakra:1":4.5,"chakra:2":4.5,"chakra:3":4.5,"chakra:4":4.5,"chakra:5":4.5,"chakra:6":4.5};   /* LOUDNESS LOCK v1: measured starting drive per genre - the first drop of a song already sits on the matched loudness */   /* LEVEL v1: starting input gain - the middle of where 12 genres settled (~3 afro house ... ~9 trap); each genre then remembers its own */    /* FIXED v2: +3 dB after the SUB came down 5 dB (measured: still ~9 dB crest) */   /* FIXED v1: one drive for every song - the true-peak limiter is the only limiter; no auto loudness chasing */
 const S={on:true,style:'auto',genre:null,drive:3,locked:false,st:[],drop:0,lastAdj:0,learn:{},gr:0,lufs:null};
 try{const x=JSON.parse(localStorage.getItem(LS)||'null');if(x?.lv===207&&x.learn&&typeof x.learn==='object')S.learn=x.learn;}catch(e){}
@@ -18197,7 +18198,7 @@ const X=ensure();if(!X)return;const v=S.on?dB(S.drive):1;try{X.drive.gain.setTar
 function setMono(){const X=ensure();if(!X)return;const f=S.on?120:10;X.hp1.frequency.value=f;X.hp2.frequency.value=f}
 function startSong(genre){
  S.on=true;S.style='auto';S.genre=genre||S.genre;S.locked=false;S.st=[];S.dst=[];S.ok=0;S.next=25;S.kind=null;S.drop=0;S.dl=[];
- {const L=S.learn[S.genre+'|lvl3'];setDrive(Number.isFinite(L)?L:(DRIVE_G[S.genre]??FIXED_DRIVE)+2)}   /* MAX LOUD v2: old learned levels (lvl2) are dropped */S.gw=[];setMono();applyStyle();   /* LEVEL v1: start from this genre's last input gain */
+ {const L=S.learn[S.genre+'|lvl4'];setDrive(Number.isFinite(L)?L:(DRIVE_G[S.genre]??FIXED_DRIVE)+2.5);S.clip=0;const Lc=S.learn[S.genre+'|clip4'];if(Number.isFinite(Lc)&&Lc>0)setTimeout(()=>{S.clip=0;drumClip(Lc)},900)}   /* LOUD MATCH v3: start where this genre settled last time (drive + drum clip) */   /* MAX LOUD v2: old learned levels (lvl2) are dropped */S.gw=[];setMono();applyStyle();   /* LEVEL v1: start from this genre's last input gain */
 }
 function ms(a){a.getFloatTimeDomainData(N.buf);let s=0;const d=N.buf;for(let i=0;i<d.length;i++)s+=d[i]*d[i];return s/d.length}
 function kind(){try{const G=window.GLCTC_SONG;return G&&G.running()&&G.sectionKind?G.sectionKind():null}catch(e){return null}}
@@ -18217,18 +18218,22 @@ function tick(){
     The drive (input gain into the true-peak limiter) is steered by the loudness of the DROPS toward one target (MATCH_T), with a
     limiting budget as the brake (club 5.5 dB, chilled 4 dB). Once it sits on target it LOCKS for the rest of the song - quiet
     parts stay quiet, no pumping - and the level is remembered per genre so the next song of that genre starts there. */
- if(k!==S.gk){S.gk=k;S.gw=[];S.lw=[]}(S.gw=S.gw||[]).push(S.gr);(S.lw=S.lw||[]).push(p);if(S.gw.length<30)return;
+ if(k!==S.gk){S.gk=k;S.gw=[];S.lw=[]}(S.gw=S.gw||[]).push(S.gr);(S.lw=S.lw||[]).push(p);if(S.gw.length<22)return;
  const srt=S.gw.slice().sort((a,b)=>a-b),g90=srt[Math.floor(srt.length*.9)],g50=srt[Math.floor(srt.length*.5)],lm=S.lw.reduce((a,b)=>a+b,0)/S.lw.length,lu=lm>1e-10?-.691+10*Math.log10(lm):-70;S.gw=[];S.lw=[];if(k==='drop'){(S.dl=S.dl||[]).push(lu);if(S.dl.length>3)S.dl.shift()}const la=S.dl&&S.dl.length?S.dl.reduce((a,b)=>a+b,0)/S.dl.length:lu;
- /* MAX LOUD v2: every song's final output is pushed as loud as it can go before the true-peak limiter starts to crush it.
-    In the drops the drive rises until the limiter's busiest moments (90th percentile) reach the budget (club 5 dB, chilled 3.5 dB),
-    never past a loudness ceiling. Nothing is ever locked: any later drop with room left is pushed up again, anything that
-    starts to crush comes down. Intros / breaks are never pushed (they stay dynamic); they only come down if they would crush. */
- const cl_=styleKey()==='clean',capL=cl_?5.5:6.5,capM=cl_?2.5:3.2;let lv=0;   /* budget: typical limiting (median) club 3.2 / chilled 2.5 dB, short transient peaks up to 6.5 / 5.5 dB - fast peaks are what a look-ahead limiter handles cleanly */
- if(k==='drop'){const roomG=Math.min(capM-g50,capL-g90),roomL=MAX_T-lu;
-  lv=Math.min(roomG*.8,roomL*.7);lv=Math.max(-2.5,Math.min(2,lv));if(Math.abs(lv)<.35)lv=0;
-  if(lv===0){S.ok=(S.ok||0)+1;if(S.ok>=2){S.locked=true;S.learn[S.genre+'|lvl3']=+S.drive.toFixed(2);save()}}else S.ok=0}
+ /* LOUD MATCH v3: EVERY song lands on the SAME loud master level (MATCH_T in the drops).
+    1. drive up / down toward the target while the limiter has room (typical limiting <= 3.2 dB club / 2.5 chilled, peaks <= 6.5 / 5.5);
+    2. if the limiter runs out of room first (sharp drum hits: reggae, ska, hardstyle...), the DRUMS bus soft clipper shaves the drum
+       peaks 1 dB at a time (up to 6 dB, level made up after it, so the balance stays) - then the drive can go on up;
+    3. nothing is locked: every drop is checked again. Intros / breaks are never pushed up, only kept from crushing. */
+ const cl_=styleKey()==='clean',capL=cl_?6.5:8,capM=cl_?3:4.2;let lv=0;
+ if(k==='drop'){const roomG=Math.min(capM-g50,capL-g90),roomL=MATCH_T-lu;
+  if(roomL<-.5){if((S.clip||0)>0&&roomL<-1.2)drumClip(-1);lv=Math.max(-3,roomL*.9)}
+  else if(roomL>.35){if(roomG>.35)lv=Math.min(3,roomL*.9,roomG);else if((S.clip||0)<6)drumClip(1);else if(roomG<-.5)lv=Math.max(-2,roomG*.8)}
+  else if(roomG<-.8)lv=Math.max(-2,roomG*.8);
+  if(Math.abs(lv)<.25)lv=0;
+  if(!lv){S.ok=(S.ok||0)+1;if(S.ok>=2){S.locked=true;S.learn[S.genre+'|lvl4']=+S.drive.toFixed(2);S.learn[S.genre+'|clip4']=S.clip||0;save()}}else S.ok=0}
  else if(g90>capL+2.5)lv=-Math.min(2,g90-capL-2);
- if(lv){setDrive(Math.max(-10,Math.min(18,S.drive+lv)));if(k==='drop'){S.learn[S.genre+'|lvl3']=+S.drive.toFixed(2);save()}}
+ if(lv){setDrive(Math.max(-10,Math.min(18,S.drive+lv)));if(k==='drop'){S.learn[S.genre+'|lvl4']=+S.drive.toFixed(2);save()}}
  return;
  /* only drop audio counts: a fresh window after every move, judged on 2.5 s of it */
  S.dst.push(p);S.drop++;if(S.dst.length<(S.next||25))return;
@@ -18247,7 +18252,7 @@ setInterval(()=>{try{if(ac()&&(!N||N.c!==ac())){ensure();setDrive(S.drive);setMo
   /* FIXED v1: once the true-peak limiter runs, the browser compressor in front of it is made fully transparent (it was a
      brick-wall at -1.3 dB, or a -6 dB 3:1 compressor with LIMITER off) - one limiter on the master, not two */
   const c=ac(),l=c&&c._lim;if(c&&c._wlim&&l&&(l.ratio.value!==1||l.threshold.value!==0)){l.threshold.value=0;l.ratio.value=1;l.knee.value=0;if(c._limTrim)c._limTrim.gain.value=1}}catch(e){}},700);
-window.GLCTC_MASTERING={state:()=>({on:S.on,genre:S.genre,drive:S.drive,locked:S.locked,lufs:S.lufs,gr:S.gr,target:tgt(S.genre),style:styleKey()}),set:on=>{S.on=!!on;save();setDrive(S.drive);setMono();applyStyle()},startSong,setDrive,TARGET,DRIVE0,setStyle,style:()=>({choice:S.style,active:styleKey(),target:tgt(S.genre),cap:ST_().cap}),STYLES,autoStyle};
+window.GLCTC_MASTERING={state:()=>({on:S.on,genre:S.genre,drive:S.drive,clip:S.clip||0,locked:S.locked,lufs:S.lufs,gr:S.gr,target:tgt(S.genre),style:styleKey()}),set:on=>{S.on=!!on;save();setDrive(S.drive);setMono();applyStyle()},startSong,setDrive,TARGET,DRIVE0,setStyle,style:()=>({choice:S.style,active:styleKey(),target:tgt(S.genre),cap:ST_().cap}),STYLES,autoStyle};
 })();
 </script>
 

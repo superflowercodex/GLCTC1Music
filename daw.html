@@ -11070,6 +11070,7 @@ function composerBuses(genre,on){
    is fully in (drops / full sections, never breakdowns), compares SUB+BASS, SYNTHS and INSTRUMENTS with the DRUMS and glides
    each lock toward the signature target: over the first drop (0.6 dB/s after 4 s of listening) (a song starts from its genre's calibration, so that is
    usually under 1-2 dB), then very slowly (0.25 dB/s, inaudible). Range +-10 dB. Ambient and meditation are left alone. */
+window.GLCTC_MIXLOCK_OFF=true;   /* NO LOCKS v1: the mix lock no longer rides the buses - your faders are the balance */
 window.GLCTC_MIXLOCK=(()=>{
  const TGT={low:0,syn:0,ins:0},FAM={},CAL={};
  /* NEVE v1 CALIBRATION (measured in every genre's drops with the lock off): TGT = the signature balance against the drums
@@ -18219,7 +18220,7 @@ function tick(){
  if(k!==S.gk){S.gk=k;S.gw=[];S.lw=[]}(S.gw=S.gw||[]).push(S.gr);(S.lw=S.lw||[]).push(p);if(S.gw.length<30)return;
  const srt=S.gw.slice().sort((a,b)=>a-b),g90=srt[Math.floor(srt.length*.9)],lm=S.lw.reduce((a,b)=>a+b,0)/S.lw.length,lu=lm>1e-10?-.691+10*Math.log10(lm):-70;S.gw=[];S.lw=[];if(k==='drop'){(S.dl=S.dl||[]).push(lu);if(S.dl.length>3)S.dl.shift()}const la=S.dl&&S.dl.length?S.dl.reduce((a,b)=>a+b,0)/S.dl.length:lu;
  const capL=styleKey()==='clean'?4:5.5;let lv=0;
- if(S.locked){if(g90>capL+2)lv=-1;else if(k==='drop'&&S.dl.length>=3&&la>MATCH_T+1)lv=-Math.min(1.5,(la-MATCH_T)*.6);else if(k==='drop'&&S.dl.length>=3&&la<MATCH_T-1&&g90<capL-1)lv=Math.min(1,capL-1-g90,MATCH_T-la);if(lv)S.dl=[]}   /* locked: a drop that comes in much hotter / quieter than the first is nudged back - quiet sections are never touched */                                  /* locked: only a safety trim if something suddenly hits much harder */
+ if(S.locked){if(g90>capL+2)lv=-1;}   /* NO LOCKS v1: once a song is matched, the master leaves it alone - turn a fader down and it stays down (only a crush guard remains) */   /* locked: a drop that comes in much hotter / quieter than the first is nudged back - quiet sections are never touched */                                  /* locked: only a safety trim if something suddenly hits much harder */
  else if(k==='drop'){const err=MATCH_T-lu;lv=Math.max(-2,Math.min(2,err*.7));
   if(g90>capL)lv=Math.min(lv,-Math.min(2,g90-capL));else if(lv>0)lv=Math.min(lv,Math.max(0,capL+.5-g90));
   if(Math.abs(err)<.5||(lv<=.1&&lv>=-.1&&g90>=capL-.3)){S.ok=(S.ok||0)+1;lv=0}else S.ok=0;
@@ -18584,7 +18585,7 @@ window.addEventListener('keyup',e=>{const ch=(e.key||'').toLowerCase(),d=qwDown.
 window.addEventListener('blur',()=>{qwDown.forEach(d=>{try{d.K.o.off(d.key,d.m)}catch(x){}d.K.light(d.m,false,'down')});qwDown.clear()});
 
 /* ---------- layout helpers (idempotent: nothing moves when it is already in place) ---------- */
-function top(c,els){if(!c)return;els=els.filter(e=>e&&c.contains(e));let ref=c.firstElementChild;while(ref&&ref.classList.contains('mod-toggle'))ref=ref.nextElementSibling;for(const e of els){if(e===ref){ref=e.nextElementSibling;continue}c.insertBefore(e,ref)}}
+function top(c,els){if(!c)return;els=els.filter(e=>e&&c.contains(e));let ref=c.firstElementChild;while(ref&&(ref.classList.contains('mod-toggle')||ref.classList.contains('gcs-bar')||ref.classList.contains('mvb')))ref=ref.nextElementSibling;   /* CHANNEL BAR v4: the channel bar stays on top - no tug-of-war (that was the 0010110 glitch) */for(const e of els){if(e===ref){ref=e.nextElementSibling;continue}c.insertBefore(e,ref)}}
 function bottom(c,els){if(!c)return;els=els.filter(Boolean);if(!els.length)return;const vis=[...c.children].filter(x=>!(x.tagName==='INPUT'||x.tagName==='SCRIPT'||x.tagName==='STYLE'));const tail=vis.slice(-els.length);if(tail.length===els.length&&tail.every((x,i)=>x===els[i]))return;els.forEach(e=>c.appendChild(e))}
 const now=()=>{try{return ensureAudio().currentTime}catch(e){return 0}};
 const padNames=sel=>[...document.querySelectorAll(sel)].map(b=>(b.querySelector('b,strong,span')||b).textContent.trim().split(/\s*\n\s*/)[0].slice(0,6));
@@ -23261,7 +23262,7 @@ const API={IDS,NAMES,TGT,cur,uvol,uLin:ulin,VMIN,VMAX,lpNode,NOSTAGE,
  info(id){const r=R[id],b=bus(id);let ch=null,fd=null;try{if(b)ch=dB(b.base*(b.mk||1))}catch(e){}try{const m=GLCTC_MODMIX.get(id);if(m)fd=dB(m.vol)}catch(e){}
   return{vol:uvol(id),g:r.g==null?startVal(id):r.g,pk:r.pk,hold:r.hold,clip:performance.now()-r.clip<1500,auto:isAuto(id),ch,fd,live:!!b}},
  fadersHome(){IDS.forEach(id=>{try{GLCTC_MODMIX.set(id,'vol',1)}catch(e){}})}};
-window.GLCTC_GAINSTAGE=API;
+window.GLCTC_GAINSTAGE=API;API.open=()=>openStage();
 
 /* ---------------------------------------------------------------- styles */
 const css=document.createElement('style');css.textContent=`
@@ -23314,7 +23315,9 @@ const pct=d=>cl((d+48)/48*100,0,100);
 
 /* ---------------------------------------------------------------- MODULE MASTER bar on every module panel */
 const BARS={};
-function barFor(id){const P=$(PANEL[id]);if(!P)return;if(BARS[id]&&P.contains(BARS[id].el)&&P.querySelectorAll(':scope>.gstg-bar').length===1)return;
+/* CHANNEL BAR v2: the module MASTER VOLUME bar is replaced by the channel bar (the module's mixer channel on top of the module) */
+function barFor(id){const P=$(PANEL[id]);if(P)P.querySelectorAll(':scope>.gstg-bar').forEach(x=>x.remove());return}
+function barFor0(id){const P=$(PANEL[id]);if(!P)return;if(BARS[id]&&P.contains(BARS[id].el)&&P.querySelectorAll(':scope>.gstg-bar').length===1)return;
  P.querySelectorAll('.gstg-bar').forEach(x=>x.remove());   /* one bar per panel, even if the panel copies its own HTML */
  const f=E('i',{class:'f'}),h=E('i',{class:'h'}),t=E('i',{class:'t'}),txt=E('span');t.style.left=pct(TGT)+'%';
  const m=E('div',{class:'gstg-meter',title:'Module output peak. The blue line is the target (-6 dBFS): as loud as it goes without clipping.'},f,h,t,txt);
@@ -23346,7 +23349,7 @@ function openStage(){if(stageWin){stageWin.ov.remove();stageWin=null}
  const st=[1,2,3,4,5].map(()=>E('div',{class:'ok'}));
  const step=(n,k,s,i)=>E('div',{class:'gstg-step'},E('div',{class:'n',text:n}),E('div',{class:'k',text:k}),E('div',{class:'s',text:s}),st[i]);
  const steps=E('div',{class:'gstg-steps'},step('1','MODULE STAGING','AUTO holds every module as loud as it can go without clipping',0),step('2','CHANNEL GAIN','The balance lives on the gain, faders home at 0 dB',1),
-  step('3','CHANNEL FX','The FX all see the same healthy level',2),step('4','BUSES','Neve 551 on every bus, Mix Lock holds the balance',3),step('5','MASTER','551 · glue · tape · MASTER EQ · limiter',4));
+  step('3','CHANNEL FX','The FX all see the same healthy level',2),step('4','BUSES','Neve 551 on every bus, your faders set the balance',3),step('5','MASTER','551 · glue · tape · MASTER EQ · limiter',4));
  const b1=E('button',{class:'gstg-btn big on',type:'button',text:'⚡ STAGE EVERYTHING'});b1.onclick=()=>{API.stageAll();b1.textContent='⚡ STAGING… (play the song)';setTimeout(()=>b1.textContent='⚡ STAGE EVERYTHING',6000)};
  const b2=E('button',{class:'gstg-btn big',type:'button',text:'⌂ FADERS HOME (0 dB)'});b2.onclick=()=>API.fadersHome();
  const b3=E('button',{class:'gstg-btn big',type:'button',text:'📈 OPEN MASTER EQ'});b3.onclick=()=>{close();openEq()};
@@ -23361,7 +23364,7 @@ function openStage(){if(stageWin){stageWin.ov.remove();stageWin=null}
   st[0].innerHTML=live?(over?`<span class="gstg-bad">● ${over} near clipping - AUTO is pulling them down</span>`:`<span class="gstg-ok">✓ ${live} playing, none clipping</span>`):'<span class="gstg-warn">▶ press play</span>';
   st[1].innerHTML=home===IDS.length?'<span class="gstg-ok">✓ all faders home at 0 dB</span>':`<span class="gstg-warn">● ${IDS.length-home} fader(s) moved - FADERS HOME resets them</span>`;
   st[2].innerHTML=live&&!over?'<span class="gstg-ok">✓ fed at -6 dBFS peak</span>':'<span class="gstg-warn">● waiting for step 1</span>';
-  let L=null;try{L=GLCTC_MIXLOCK.state()}catch(e){}st[3].innerHTML=L&&L.on?(L.t>4?`<span class="gstg-ok">✓ locked · ${L.info||''}</span>`:'<span class="gstg-warn">● listens in the first drop</span>'):'<span class="gstg-warn">○ off for this genre</span>';
+  st[3].innerHTML='<span class="gstg-ok">✓ buses free - no locks</span>';
   const mq=eqIdx();st[4].innerHTML=mq>=0?'<span class="gstg-ok">✓ MASTER EQ in the chain</span>':'<span class="gstg-warn">● MASTER EQ not in the chain yet - open it to add</span>'}catch(e){}},150);
  stageWin={ov}}
 
@@ -23769,7 +23772,7 @@ function applyFx(){const G=A;if(!G)return;const f=S.fx,c=G.c,t=c.currentTime,st=
  if(Math.abs(G._size-f.size)>.2){clearTimeout(irT);irT=setTimeout(()=>{try{G.rv.buffer=makeIR(c,f.size);G._size=f.size}catch(e){}},250)}}
 setInterval(()=>{try{if(A){let bpm=120;try{bpm=GLCTC_CLOCK.bpm}catch(e){}const sec=60/bpm*(DIVS[S.fx.div]||DIVS[3])[1];if(Math.abs(sec-(A._dsec||0))>.002)applyFx()}}catch(e){}},500);
 const tune=o=>{try{window.GLCTC_TUNING&&GLCTC_TUNING.attach(o)}catch(e){}return o};
-function osc(c,type,f){const o=c.createOscillator();o.type=type;o.frequency.value=f;return tune(o)}
+function osc(c,type,f){const o=c.createOscillator();o.type=type;o.frequency.value=f;o.__hb=1;return tune(o)}
 function noiseSrc(c){const s=c.createBufferSource();s.buffer=A.noise;s.loop=true;s.loopStart=Math.random()*2;return s}
 /* v5: every voice runs through its sound's ADSR (attack / decay / sustain here, release when the key lets go) */
 function voice(pad,lvl,t0,sid){const c=A.c,E=sndOf(sid||pad.inst),eg=c.createGain(),g=c.createGain(),sr=c.createGain(),se=c.createGain(),t=Math.max(c.currentTime,t0||0),a=Math.max(.002,E.a);
@@ -23777,7 +23780,14 @@ function voice(pad,lvl,t0,sid){const c=A.c,E=sndOf(sid||pad.inst),eg=c.createGai
  g.gain.value=lvl;eg.connect(g);sr.gain.value=pad.rev;se.gain.value=pad.echo||0;if(SEAT_NEXT){const pn=c.createStereoPanner();pn.pan.value=SEAT_NEXT;g.connect(pn);pn.connect(sndBus(sid||pad.inst))}else g.connect(sndBus(sid||pad.inst));g.connect(sr);sr.connect(A.rvIn);g.connect(se);se.connect(A.dlIn);return{g:eg,out:g,E,c,srcs:[],timers:[],end:0}}
 function releaseV(V,at){if(!V||V.rel)return;const c=V.c,t=Math.max(c.currentTime,at||0),R=Math.max(.03,V.E.r);V.rel=1;try{V.g.gain.cancelScheduledValues(t);V.g.gain.setTargetAtTime(0,t,R/4)}catch(e){}
  setTimeout(()=>{V.timers.forEach(x=>clearInterval(x));V.srcs.forEach(s=>{try{s.stop()}catch(e){}});try{V.out.disconnect()}catch(e){}},(t-c.currentTime+R*1.4+.3)*1000)}
-function partial(V,f,amp,att,dec,t,type='sine',beat=0){const c=V.c,e=c.createGain();e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(amp,t+att);e.gain.setTargetAtTime(0,t+att,dec/4.6);e.connect(V.g);
+/* KEY LOCK v1: gongs, bowls, bells, chimes, kalimba, tingsha, waterphone... ring with inharmonic overtones (a wind gong's
+   1.27x / 1.61x partials sit between the notes of any scale). While a song is playing, every overtone is tuned to the nearest
+   note of the song's key, so the whole healing kit - fundamental AND overtones - is in key with the track. Played on its own,
+   each instrument keeps its natural, untuned ring. */
+function keyLockOn(){try{return !!(LK.on||SG.run||SG.med||SG.gen||(window.GLCTC_SONG&&GLCTC_SONG.running()))}catch(e){return false}}
+function keyF(f){if(!(f>25)||!keyLockOn())return f;const m=69+12*Math.log2(f/440),r=Math.round(m);let best=null;
+ for(let d=-2;d<=2;d++){const q=r+d;if(inKey(q)&&(best==null||Math.abs(q-m)<Math.abs(best-m)))best=q}return best==null?f:mtof(best)}
+function partial(V,f,amp,att,dec,t,type='sine',beat=0){f=keyF(f);const c=V.c,e=c.createGain();e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(amp,t+att);e.gain.setTargetAtTime(0,t+att,dec/4.6);e.connect(V.g);
  const o=osc(c,type,f);o.connect(e);o.start(t);o.stop(t+att+dec+.1);V.srcs.push(o);if(beat){const o2=osc(c,type,f+beat);const e2=c.createGain();e2.gain.value=.7;o2.connect(e2);e2.connect(e);o2.start(t);o2.stop(t+att+dec+.1);V.srcs.push(o2)}V.end=Math.max(V.end,t+att+dec)}
 const HIT={
  /* v5 drums */
@@ -23876,7 +23886,7 @@ const DRONE={
  dungchen(V,f,t){const c=V.c;let ff=f;while(ff>85)ff/=2;while(ff<38)ff*=2;const m=c.createGain(),lp=c.createBiquadFilter();lp.type='lowpass';lp.frequency.value=ff*5;lp.Q.value=2.5;m.gain.setValueAtTime(0,t);m.gain.linearRampToValueAtTime(.3,t+.9);lp.connect(m);m.connect(V.g);
   [['sawtooth',1,.6],['sawtooth',1.006,.45],['sine',.5,.4]].forEach(([ty,r,a])=>{const o=osc(c,ty,ff*r),g=c.createGain();g.gain.value=a;o.connect(g);g.connect(lp);o.start(t);V.srcs.push(o)});V.srcs.push(lfo(c,.18,ff*1.6,lp.frequency,t))},
  gongroll(V,f,t){const c=V.c,m=c.createGain();m.gain.setValueAtTime(0,t);m.gain.linearRampToValueAtTime(1,t+4);m.connect(V.g);
-  [[1,.12,.11],[1.48,.09,.17],[2.1,.08,.13],[2.66,.06,.23],[3.3,.045,.19],[4.1,.03,.29],[5.2,.02,.31]].forEach(([r,a,rt])=>{const o=osc(c,'sine',f*r),g=c.createGain();g.gain.value=a;o.connect(g);g.connect(m);o.start(t);V.srcs.push(o,lfo(c,rt,a*.8,g.gain,t))});
+  [[1,.12,.11],[1.48,.09,.17],[2.1,.08,.13],[2.66,.06,.23],[3.3,.045,.19],[4.1,.03,.29],[5.2,.02,.31]].forEach(([r,a,rt])=>{const o=osc(c,'sine',keyF(f*r)),g=c.createGain();g.gain.value=a;o.connect(g);g.connect(m);o.start(t);V.srcs.push(o,lfo(c,rt,a*.8,g.gain,t))});
   const n=noiseSrc(c),bp=c.createBiquadFilter(),ng=c.createGain();bp.type='bandpass';bp.frequency.value=Math.min(6000,f*4);bp.Q.value=.6;ng.gain.value=.05;n.connect(bp);bp.connect(ng);ng.connect(m);n.start(t);V.srcs.push(n,lfo(c,.09,.035,ng.gain,t))},
  /* v5 sub + bass: held for as long as the key is down */
  sub(V,f,t){const c=V.c,m=c.createGain();m.gain.value=.55;m.connect(V.g);[[1,1],[2,.14]].forEach(([r,a])=>{const o=osc(c,'sine',f*r),g=c.createGain();g.gain.value=a;o.connect(g);g.connect(m);o.start(t);V.srcs.push(o)})},
@@ -24797,7 +24807,7 @@ function linkTick(){let on=false,sec=null,bar=0,bars=0;
   if(left===2){const a=P.acc[0];playI(a,regRoot(a,S.root),.6,now+.05,.8)}}
  LK.info=(isMed?`playing with the ${P.n} song`:`playing with the song in ${NOTEC[S.root]} ${S.scale}`)+` · ${sec.name} · ${scene}`+(LK.moment?' · last moment: '+LK.moment:'')+` · lead ${INST[lead].n}`;paint()}
 setInterval(()=>{try{linkTick()}catch(e){}},100);
-window.GLCTC_HEALBAND={lab:{lib:LAB_LIB,start:labStart,stop:labStop,off:labAllOff,playing:()=>[...LV.entries()].map(([k,x])=>[k,x.info]),jPlay:labJPlay,jStop:labJStop,j:()=>LJ},songs:SONGS,songPlay,songStop,songState:()=>({run:SG.run,med:SG.med,st:SG.st,ci:S.song.ci,parts:[...AR.values()].filter(a=>a.song).map(a=>a.part)}),songKeys:()=>[...SONGKEYS().entries()],arp:()=>S.arp,arpPats:ARP_PATS,arpWrite,arpStopAll,arpActive:()=>AR.size,scene:k=>{if(FXSCENES[k]){S.fx=Object.assign({},FXDEF,FXSCENES[k]);save();applyFx();renderFx()}},linkGain:v=>{if(v!=null)LKG=v;return LKG},compLevel,linkInfo:()=>LK,drawRoll,rollRows,play,stop,allOff,state:()=>S,inst:INST,inKey,snap,applyFx,graph:()=>A,running:()=>L.run,
+window.GLCTC_HEALBAND={keyF:f=>keyF(f),keyLock:()=>keyLockOn(),keyNow:()=>({root:S.root,scale:S.scale,pcs:pcs()}),lab:{lib:LAB_LIB,start:labStart,stop:labStop,off:labAllOff,playing:()=>[...LV.entries()].map(([k,x])=>[k,x.info]),jPlay:labJPlay,jStop:labJStop,j:()=>LJ},songs:SONGS,songPlay,songStop,songState:()=>({run:SG.run,med:SG.med,st:SG.st,ci:S.song.ci,parts:[...AR.values()].filter(a=>a.song).map(a=>a.part)}),songKeys:()=>[...SONGKEYS().entries()],arp:()=>S.arp,arpPats:ARP_PATS,arpWrite,arpStopAll,arpActive:()=>AR.size,scene:k=>{if(FXSCENES[k]){S.fx=Object.assign({},FXDEF,FXSCENES[k]);save();applyFx();renderFx()}},linkGain:v=>{if(v!=null)LKG=v;return LKG},compLevel,linkInfo:()=>LK,drawRoll,rollRows,play,stop,allOff,state:()=>S,inst:INST,inKey,snap,applyFx,graph:()=>A,running:()=>L.run,
  keyMap,keyDown,keyUp,bigPad,big:()=>BIG,fxList:()=>FXL,toggleFx,clearFx,selInfo,zones:()=>ZONES,sndOf,playSnd,stopV,hit:k=>{keyDown(k,'api');setTimeout(()=>keyUp('api'),400)}};
 })();
 
@@ -25087,6 +25097,96 @@ function apply(g){g=g||'';const out={};
 window.GLCTC_PANMAP={apply,modPans};
 })();
 </script>
+<script>
+/* ===== MODULE MASTER VOLUME v5: the module's own master volume, back on top of every module.
+   One big horizontal fader (OFF ... +12 dB, gold line at 0 dB) and one long level line (the module's output, with the
+   -6 dBFS target mark and a CLIP light). It is the module's own output level, BEFORE its mixer channel - the mixer channel
+   (pan, EQ, sends, fader) stays on the master mixer. AUTO gain staging keeps working quietly underneath. */
+(()=>{'use strict';
+const PANEL={lp:'looperPanel',bl:'beatLabPanel',mine:'mine909Panel',sub:'sub01Panel',lee:'lee303Panel',s101:'s101Panel',go:'galacticOnePanel',vox:'voxPanel',ws:'pad64Panel',ix:'ixPanel',hb:'healPanel'};
+const COL={lp:'#7ee0ff',bl:'#ffb347',mine:'#ff5d73',sub:'#8a6bff',lee:'#ff6eae',s101:'#40eaff',go:'#4fd8ff',vox:'#c94fff',ws:'#ffd36a',ix:'#ffd36a',hb:'#2fd36b'};
+const $=id=>document.getElementById(id);
+const E=(t,a,...k)=>{const e=document.createElement(t);if(a)for(const x in a){if(x==='class')e.className=a[x];else if(x==='text')e.textContent=a[x];else if(x.startsWith('on'))e[x]=a[x];else e.setAttribute(x,a[x])}k.forEach(c=>c!=null&&e.append(c));return e};
+const G=()=>window.GLCTC_GAINSTAGE||null;
+const css=document.createElement('style');css.textContent=`
+.mvb{display:flex;align-items:stretch;gap:6px;margin:0 0 12px;padding:12px 8px 8px;border-radius:10px;background:linear-gradient(#25262b,#17181c);border:1px solid #000;box-shadow:inset 0 1px 0 #ffffff14,0 0 0 1px color-mix(in srgb,var(--sc) 35%,transparent);position:relative}
+.mvb:before{content:'';position:absolute;left:8px;right:8px;top:0;height:3px;border-radius:0 0 3px 3px;background:var(--sc);box-shadow:0 0 10px var(--sc)}
+.mvb .mvc{flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;height:132px;padding:6px 10px;border-radius:8px;background:linear-gradient(#2a2b31,#1a1b20);border:1px solid #000;box-shadow:inset 0 1px 0 #ffffff14,0 2px 4px #0006;box-sizing:border-box}
+.mvb .mvn{width:150px}
+.mvb .mvn b{display:flex;align-items:center;gap:7px;font:900 15px/1.1 system-ui,sans-serif;letter-spacing:.06em;color:#fff;text-align:center}
+.mvb .mvn b i{width:9px;height:9px;border-radius:50%;background:var(--sc);box-shadow:0 0 8px var(--sc);flex:none}
+.mvb .mvn small{font:800 10px/1.2 system-ui,sans-serif;letter-spacing:.18em;color:#9da1b2;text-align:center}
+.mvb .mvf{flex:1 1 auto;align-items:stretch;gap:12px;padding:8px 16px}
+.mvb .mvrow{display:flex;align-items:center;gap:14px}
+.mvb .mvhf{position:relative;flex:1;height:70px;touch-action:none;cursor:ew-resize;outline:none;border-radius:6px;background:repeating-linear-gradient(90deg,transparent 0 14px,#ffffff10 14px 15px)}
+.mvb .mvhf:focus-within{box-shadow:0 0 0 2px #ff445788}
+.mvb .mvin{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:ew-resize;-webkit-appearance:none;appearance:none;background:transparent;touch-action:pan-y;z-index:2}
+.mvb .mvin::-webkit-slider-runnable-track{height:70px;background:transparent;border:0}
+.mvb .mvin::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:26px;height:70px;border:0;background:transparent;cursor:grab}
+.mvb .mvin::-moz-range-track{height:70px;background:transparent;border:0}
+.mvb .mvin::-moz-range-thumb{width:26px;height:70px;border:0;background:transparent}
+.mvb .mvhf .t{position:absolute;top:calc(50% + 4px);left:13px;right:13px;height:10px;margin-top:-5px;border-radius:5px;background:#030304;box-shadow:inset 0 1px 3px #000,0 1px 0 #ffffff1c}
+.mvb .mvhf .c{position:absolute;top:50%;width:26px;height:48px;margin-top:-20px;margin-left:-13px;border-radius:3px;background:linear-gradient(90deg,#8e8f98,#55565e 44%,#2a2b31 50%,#4c4d55 56%,#23242a);box-shadow:3px 0 5px #000d,inset 1px 0 0 #fff5}
+.mvb .mvhf .c:after{content:'';position:absolute;top:4px;bottom:4px;left:12px;width:2px;background:#fff;border-radius:1px}
+.mvb .mvhf .u{position:absolute;top:13px;bottom:2px;width:2px;background:#ffd36a;opacity:.75;pointer-events:none}
+.mvb .mvhf .ul{position:absolute;top:0;font:900 10px/1 system-ui;color:#ffd36a;transform:translateX(-50%);pointer-events:none;letter-spacing:.08em}
+.mvb .mvv{font:900 16px/1 ui-monospace,monospace;color:#fff;min-width:86px;text-align:right}
+.mvb .mvled{position:relative;flex:1;height:16px;background:#050506;border-radius:3px;overflow:hidden;box-shadow:inset 0 0 0 1px #000}
+.mvb .mvled i.f{position:absolute;left:0;top:0;bottom:0;width:0;background:linear-gradient(90deg,#2ef08a 0,#2ef08a 62%,#ffd23a 80%,#ff4457 100%)}
+.mvb .mvled i.h{position:absolute;top:0;bottom:0;width:2px;background:#fff;opacity:.85}
+.mvb .mvled i.tg{position:absolute;top:-2px;bottom:-2px;width:2px;background:#4fd8ff;box-shadow:0 0 6px #4fd8ff}
+.mvb .mvled:after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 3px,#0a0a0d 3px 4px);pointer-events:none}
+.mvb .mvpk{font:800 12px/1 ui-monospace,monospace;color:#cfd2de;min-width:86px;text-align:right}
+.mvb .mvclip{font:900 10px/1 system-ui;letter-spacing:.1em;padding:4px 7px;border-radius:4px;color:#5a1d24;background:#1a0b0d;border:1px solid #000}
+.mvb .mvclip.on{color:#fff;background:#ff2a44;box-shadow:0 0 10px #ff2a44}
+`;document.head.appendChild(css);
+const pct=d=>Math.max(0,Math.min(100,(d+48)/48*100));
+const fmt=(d,G0)=>d<=G0.VMIN?'OFF':(d>0?'+':'')+d.toFixed(1)+' dB';
+const BARS={};
+function build(id){const P=$(PANEL[id]),g=G();if(!P||!g)return null;const N=(g.NAMES&&g.NAMES[id])||id.toUpperCase();
+ const MIN=g.VMIN,MAX=g.VMAX;
+ /* the fader: dB straight across the travel, all the way left = OFF */
+ const c=E('i',{class:'c'}),t=E('div',{class:'t'}),u=E('b',{class:'u'}),ul=E('span',{class:'ul',text:'0 dB'}),hf=E('div',{class:'mvhf','aria-hidden':'true','aria-valuemin':String(MIN),'aria-valuemax':String(MAX)},t,u,ul,c);
+ const pos=x=>'calc(13px + '+((x-MIN)/(MAX-MIN)).toFixed(4)+' * (100% - 26px))';u.style.left=pos(0);ul.style.left=pos(0);
+ let v=0,inp=null;const paint=()=>{c.style.left=pos(v);hf.setAttribute('aria-valuenow',String(v));val.textContent=fmt(v,g);if(inp&&+inp.value!==v)inp.value=String(v)};
+ const set=(x,silent)=>{v=Math.max(MIN,Math.min(MAX,Math.round(x*2)/2));paint();if(!silent)try{g.setVol(id,v)}catch(e){}};
+ const fromX=x=>{const b=hf.getBoundingClientRect(),w=Math.max(1,b.width-26);set(MIN+Math.max(0,Math.min(1,(x-b.left-13)/w))*(MAX-MIN))};
+/* NATIVE v6: the fader is driven by a real range input laid over it (invisible, thumb = the cap). Phones and the app's
+    preview give native sliders the drag, so a sideways swipe can never be taken away from the fader. */
+ inp=E('input',{type:'range',class:'mvin',min:String(MIN),max:String(MAX),step:'.5',value:'0','aria-label':N+' master volume'});hf.append(inp);
+ inp.addEventListener('input',()=>set(+inp.value));
+ const dn=()=>{hf.__drag=1},upn=()=>{hf.__drag=0};['pointerdown','touchstart','mousedown'].forEach(ev=>inp.addEventListener(ev,dn,{passive:true}));['pointerup','pointercancel','touchend','touchcancel','mouseup','change','blur'].forEach(ev=>inp.addEventListener(ev,upn,{passive:true}));
+ inp.addEventListener('dblclick',()=>set(0));inp.addEventListener('wheel',e=>{e.preventDefault();set(v-Math.sign(e.deltaY)*.5)},{passive:false});
+ hf.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowUp'){e.preventDefault();set(v+.5)}else if(e.key==='ArrowLeft'||e.key==='ArrowDown'){e.preventDefault();set(v-.5)}});
+ hf.chainGet=()=>v;hf.chainSet=x=>set(x,false);hf.chainMin=MIN;hf.chainMax=MAX;   /* MIDI learn + chain */
+ const val=E('span',{class:'mvv'});
+ const f=E('i',{class:'f'}),h=E('i',{class:'h'}),tg=E('i',{class:'tg',title:'target: -6 dBFS'});tg.style.left=pct(g.TGT??-6)+'%';
+ const led=E('div',{class:'mvled',title:'Module output level. The blue line is the target (-6 dBFS): as loud as it goes without clipping.'},f,h,tg),pk=E('span',{class:'mvpk'}),clip=E('span',{class:'mvclip',text:'CLIP'});
+ const nm=E('div',{class:'mvc mvn'},E('b',{},E('i'),N),E('small',{text:'MASTER VOLUME'}));
+ const bar=E('div',{class:'mvb',title:N+' master volume: this module\'s own output level (before its mixer channel). Double-tap the fader = 0 dB.'},nm,
+  E('div',{class:'mvc mvf'},E('div',{class:'mvrow'},hf,val),E('div',{class:'mvrow'},led,pk,clip)));
+ bar.style.setProperty('--sc',COL[id]||'#888');set(+(g.info(id).vol)||0,true);
+ return{bar,hf,set,get:()=>v,f,h,pk,clip}}
+function place(id){const P=$(PANEL[id]);if(!P)return;let X=BARS[id];
+ if(!X||!X.bar.isConnected||X.bar.parentNode!==P){if(X&&X.bar.isConnected)X.bar.remove();P.querySelectorAll(':scope>.mvb').forEach(x=>x.remove());X=build(id);if(!X)return;BARS[id]=X}
+ P.querySelectorAll(':scope>.gstg-bar,:scope>.gcs-bar').forEach(x=>x.remove());
+ if(P.firstElementChild!==X.bar)P.insertBefore(X.bar,P.firstChild)}
+function sync(id){const X=BARS[id],g=G();if(!X||!g)return;let I;try{I=g.info(id)}catch(e){return}
+ if(!X.hf.__drag&&Math.abs((+I.vol||0)-X.get())>.01)X.set(+I.vol||0,true);
+ X.f.style.width=pct(I.pk)+'%';X.h.style.left=pct(I.hold)+'%';X.pk.textContent=I.pk<-90?'—':I.pk.toFixed(1)+' dBFS';X.clip.classList.toggle('on',!!I.clip)}
+setInterval(()=>{try{Object.keys(PANEL).forEach(id=>{place(id);const X=BARS[id];if(X&&X.bar.offsetParent)sync(id)})}catch(e){}},120);
+/* ONE-TIME UNDO of the short-lived "fold": any level that was moved onto a mixer channel fader goes back onto the module's
+   master volume, and the channel fader goes home to 0 dB - what you hear does not change. */
+function unfoldNow(){const g=G();let st=null;try{st=GLCTC_WS.state().mods}catch(e){}if(!g||!st)return false;
+ Object.keys(PANEL).forEach(id=>{try{let fv=null;
+   if(id==='lp'){const b=document.querySelector('#qmxDesk .qmx-mods [data-fxkey="mod:lp"]'),fd=b&&b.closest('.cn-ch')&&b.closest('.cn-ch').querySelector('.cn-fader');if(fd&&fd.chainGet)fv=+fd.chainGet()}else if(st[id])fv=+st[id].vol;
+   if(!(fv>0)||Math.abs(fv-1)<.005)return;const nv=Math.max(g.VMIN+.5,Math.min(g.VMAX,(+g.info(id).vol||0)+20*Math.log10(fv)));g.setVol(id,+nv.toFixed(1));GLCTC_MODMIX.set(id,'vol',1)}catch(e){}});return true}
+(function unfold(){let done=false;try{done=localStorage.getItem('glctc1.mvback.v5')==='1'}catch(e){}if(done)return;
+ const tick=()=>{if(!unfoldNow()){setTimeout(tick,1000);return}try{localStorage.setItem('glctc1.mvback.v5','1')}catch(e){}};setTimeout(tick,4000)})();
+window.GLCTC_MVBAR={bars:BARS,unfold:unfoldNow};
+})();
+</script>
+
 </body>
 </html>
 

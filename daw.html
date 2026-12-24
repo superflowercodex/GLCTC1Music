@@ -4859,7 +4859,7 @@ setInterval(()=>{try{const g=document.getElementById('gscGenre');if(g&&g.value==
 const blJungle=()=>{try{return (document.getElementById('gscGenre')||{}).value==='oldjungle'}catch(e){return false}};
 const AMENKIT=4,AMENMAP=[[0,1.7],[4,1.7],[12,1.7],[6,.55],[6,1.9],[10,1.6],[9,1.1],[7,.8],[15,1.3],[11,1.1],[58,6],[2,1.6]];   /* [slice of 64, length in 16ths]: kick, snare, snare 2, ride, ride open, kick 2, ghost, rim/ghost, late snare, kick 3, crash, double kick */
 function blAmen(index,ctx,t,vel,dest,srcs){if(!blJungle())return false;let A=null;try{A=window.GLCTC_BREAK&&GLCTC_BREAK.get('amen')}catch(e){}if(!A)return false;
- const m=AMENMAP[index%AMENMAP.length],sl=A.buf.duration/A.slices,bpm=(window.GLCTC_CLOCK&&GLCTC_CLOCK.bpm)||163,rate=Math.max(.8,Math.min(1.4,bpm/A.bpm))*Math.pow(2,(GLCTC_BREAK.keyPitch?GLCTC_BREAK.keyPitch(A):0)/12),len=m[1]*sl/rate;
+ const m=AMENMAP[index%AMENMAP.length],sl=A.buf.duration/A.slices,bpm=(window.GLCTC_CLOCK&&GLCTC_CLOCK.bpm)||163,rate=Math.max(.8,Math.min(1.4,bpm/A.bpm)),len=m[1]*sl/rate;
  const s=ctx.createBufferSource(),g=ctx.createGain();s.buffer=A.buf;s.playbackRate.value=rate;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vel*AMENKIT,t+.002);g.gain.setValueAtTime(vel*AMENKIT,t+len*.7);g.gain.linearRampToValueAtTime(0,t+len);
  s.connect(g);g.connect(dest);s.start(t,m[0]*sl);s.stop(t+len+.02);srcs.push(s);return true}
 const CHOPG=.63;const blTrap=()=>{try{return !!(window.GLCTC_PUNCH&&GLCTC_PUNCH.genre()==='trap')}catch(e){return false}};   /* TRAP v2: industrial kit voices */
@@ -4874,10 +4874,21 @@ window.GLCTC_KICKHZ=function(target){try{const r=(window.GLCTC_TUNING&&GLCTC_TUN
  if(H&&Number.isFinite(+H.key)){let f=440*Math.pow(2,((((+H.key)%12)+12)%12-9)/12)*r;while(f>62)f/=2;while(f<40)f*=2;want=f}else{while(want>62)want/=2;while(want<40)want*=2}
  return want/r}catch(e){return target}};
 /* v128 IN KEY: the kick's body is tuned to the song's root note (it used to ring at one fixed pitch in every key and clash with the bass) */
-function blSnap(target,lo,hi){try{const H=window.GLCTC_SONG_HARM;if(!H||!Number.isFinite(+H.key))return target;const r0=440*Math.pow(2,((((+H.key)%12)+12)%12-9)/12);let best=target,bd=1e9;for(const any of [0,1]){[1,1.4983].forEach(m=>{for(let k=-6;k<=5;k++){const f=r0*m*Math.pow(2,k);if(!any&&(f<lo||f>hi))continue;const d=Math.abs(Math.log(f/target));if(d<bd){bd=d;best=f}}});if(bd<1e9)break}   /* no key note inside the wanted range (it happened to the cowbell in some keys): take the nearest one */
+function blSnap(target,lo,hi){try{const H=window.GLCTC_SONG_HARM;if(!H||!Number.isFinite(+H.key))return target;const r0=440*Math.pow(2,((((+H.key)%12)+12)%12-9)/12);let best=target,bd=1e9;for(const any of GLCTC_RAWSOUND()?[0]:[0,1]){[1,1.4983].forEach(m=>{for(let k=-6;k<=5;k++){const f=r0*m*Math.pow(2,k);if(!any&&(f<lo||f>hi))continue;const d=Math.abs(Math.log(f/target));if(d<bd){bd=d;best=f}}});if(bd<1e9)break}   /* no key note inside the wanted range (it happened to the cowbell in some keys): take the nearest one */
  return best}catch(e){return target}}
+/* RAW SOUND: Jungle and Jump Up keep their original breaks, drums, stabs and melodies - none of the key-tuning below touches them */
+window.GLCTC_RAWSOUND=g=>{try{return /^(oldjungle|jungle)$/.test(g||(window.GLCTC_NEW_SONG&&GLCTC_NEW_SONG.genre)||(document.getElementById('gscGenre')||{}).value||'')}catch(e){return false}};
+const songG=()=>{try{return (window.GLCTC_NEW_SONG&&GLCTC_NEW_SONG.genre)||(document.getElementById('gscGenre')||{}).value||''}catch(e){return''}};
+/* percussion keeps its character: it moves to the NEAREST note of the key's five-note scale - never more than a semitone and a half */
+window.GLCTC_SONGGENRE=songG;
+window.GLCTC_KEYDRUM=(f,lo,hi)=>{if(GLCTC_RAWSOUND())return f;if(songG()==='electro')return blSnap(f,lo,hi);
+ try{const H=window.GLCTC_SONG_HARM;if(!H||!Number.isFinite(+H.key))return f;const m=69+12*Math.log2(f/440);let best=0,bd=99;
+  for(const p of /^(major|lydian|mixolydian)$/.test(H.scale)?[0,2,4,7,9]:[0,3,5,7,10]){let d=((((+H.key+p)-m)%12)+12)%12;if(d>6)d-=12;if(Math.abs(d)<bd){bd=Math.abs(d);best=d}}return f*Math.pow(2,best/12)}catch(e){return f}};
+/* skin overtones, tuned to chord notes but kept close to a real drum skin's own (1.59 / 2.14 / 2.30 / 2.65 / 2.92) */
+window.GLCTC_SKIN=f=>{const x=GLCTC_KNOCK(f)<1.4,M=/^(major|lydian|mixolydian)$/.test((window.GLCTC_SONG_HARM||{}).scale);if(songG()==='electro'){const k=GLCTC_KNOCK(f);return[1,k,2,2.6697,2*k,4]}
+ const k=x?(M?1.6818:1.5874):1.4983;return[1,k,2,M?2.5198:2.3784,2.6697,2*k]};
 /* a drum tuned to the key's fifth gets its overtone on the root above it, a drum on the root gets the fifth: always a note of the key */
-window.GLCTC_KNOCK=f=>{try{const H=window.GLCTC_SONG_HARM;if(H&&Number.isFinite(+H.key)){const x=(((12*Math.log2(f/440)+9-(+H.key))%12)+12)%12;if(x>6.4&&x<7.6)return 1.3348}}catch(e){}return 1.4983};
+window.GLCTC_KNOCK=(f,raw)=>{if(raw&&GLCTC_RAWSOUND())return raw;try{const H=window.GLCTC_SONG_HARM;if(H&&Number.isFinite(+H.key)){const x=(((12*Math.log2(f/440)+9-(+H.key))%12)+12)%12;if(x>6.4&&x<7.6)return 1.3348}}catch(e){}return 1.4983};
 window.GLCTC_INKEY=blSnap;   /* DIVINE09 tunes its snare with the same helper */
 const JU_KICK_GAIN=2.5;   /* level match of the techno kick against the old jump-up kick (set by measurement) */
 function blKickHz(pitch){try{if(window.GLCTC_KICKHZ)return GLCTC_KICKHZ(47*pitch);const H=window.GLCTC_SONG_HARM;if(H&&Number.isFinite(+H.key)){let f=440*Math.pow(2,((((+H.key)%12)+12)%12-9)/12);while(f>=56)f/=2;while(f<38)f*=2;return f}}catch(e){}return Math.max(30,47*pitch)}
@@ -4893,13 +4904,13 @@ function trigger(index,velocity=.8,when){if(!state||!state.voices[index])return;
   b.g.gain.setValueAtTime(0,t);b.g.gain.linearRampToValueAtTime(vel*.92,t+.0015);b.g.gain.setValueAtTime(vel*.92,t+Math.min(.03,len*.2));b.g.gain.exponentialRampToValueAtTime(.0001,t+len);
   const h=osc(f1*2.6,'triangle',.1);h.g.disconnect();h.g.connect(sat);h.o.frequency.setValueAtTime(f1*2.6,t);h.o.frequency.exponentialRampToValueAtTime(f1*2,t+.03);h.g.gain.setValueAtTime(0,t);h.g.gain.linearRampToValueAtTime(vel*.2,t+.001);h.g.gain.exponentialRampToValueAtTime(.0001,t+.07);
   noise('bandpass',3800,.008,.75);noise('highpass',6000,.004,.3);
-  if(window.GLCTC_PUNCH)try{const P=GLCTC_PUNCH.bl(len);if(P){if(P.click)noise('bandpass',3000,.012,P.click);if(P.body){const k=osc(f1*3.3,'sine',.09);k.g.disconnect();k.g.connect(sat);k.o.frequency.setValueAtTime(f1*3.3,t);k.o.frequency.exponentialRampToValueAtTime(f1*1.4983,t+.03);k.g.gain.setValueAtTime(0,t);k.g.gain.linearRampToValueAtTime(vel*P.body,t+.0008);k.g.gain.exponentialRampToValueAtTime(.0001,t+.075);const m=osc(f1*8,'triangle',.04);m.g.disconnect();m.g.connect(sat);m.o.frequency.setValueAtTime(f1*8,t);m.o.frequency.exponentialRampToValueAtTime(f1*3,t+.02);m.g.gain.setValueAtTime(0,t);m.g.gain.linearRampToValueAtTime(vel*P.body*.45,t+.0005);m.g.gain.exponentialRampToValueAtTime(.0001,t+.035);noise('bandpass',1700,.022,P.body*.5)}}GLCTC_PUNCH.duck(t,vel,len)}catch(e){}}
+  if(window.GLCTC_PUNCH)try{const P=GLCTC_PUNCH.bl(len);if(P){if(P.click)noise('bandpass',3000,.012,P.click);if(P.body){const k=osc(f1*3.3,'sine',.09);k.g.disconnect();k.g.connect(sat);k.o.frequency.setValueAtTime(f1*3.3,t);k.o.frequency.exponentialRampToValueAtTime(f1*GLCTC_KNOCK(f1,1.45),t+.03);k.g.gain.setValueAtTime(0,t);k.g.gain.linearRampToValueAtTime(vel*P.body,t+.0008);k.g.gain.exponentialRampToValueAtTime(.0001,t+.075);const m=osc(f1*8,'triangle',.04);m.g.disconnect();m.g.connect(sat);m.o.frequency.setValueAtTime(f1*8,t);m.o.frequency.exponentialRampToValueAtTime(f1*3,t+.02);m.g.gain.setValueAtTime(0,t);m.g.gain.linearRampToValueAtTime(vel*P.body*.45,t+.0005);m.g.gain.exponentialRampToValueAtTime(.0001,t+.035);noise('bandpass',1700,.022,P.body*.5)}}GLCTC_PUNCH.duck(t,vel,len)}catch(e){}}
  else if(type==='snare'&&blTrap()&&GLCTC_CHOP.play(ctx,((ctxBuses.get(ctx)||[])[index]||{}).pan||out,t,vel,CHOPG)){}   /* after the voice's tone filter + drive: the sample keeps its own sound */   /* TRAP v5: the real Young Chop snare */
  else if(type==='snare'&&blTrap()){const sat=blSat(ctx,2.4);sat.connect(out);   /* TRAP v4 YOUNG CHOP SNARE (researched): a processed 808 snare + an 808 clap cut short,
      tuned high and 'pitchy', a chirpy click on top, dry and about 0.15 s long */
   const bn=(freq,q,lvl,dec,off=0)=>{const s2=ctx.createBufferSource(),f=ctx.createBiquadFilter(),g=ctx.createGain(),at=t+off;s2.buffer=noiseBuffer(ctx);f.type='bandpass';f.frequency.value=freq;f.Q.value=q;g.gain.setValueAtTime(.0001,t);g.gain.setValueAtTime(vel*lvl,at);g.gain.exponentialRampToValueAtTime(.0001,at+dec);s2.connect(f);f.connect(g);g.connect(sat);s2.start(t,Math.random()*1.4);s2.stop(at+dec+.03);srcs.push(s2)};
   const f1=blSnap(250*pitch,220,300);   /* the 808 shells, tuned high into the key */
-  [[1,.32,.075],[2,.16,.05]].forEach(([r,l,d])=>{const o=osc(f1*r*1.1/pitch,'sine',d+.02);o.g.disconnect();o.g.connect(sat);o.o.frequency.exponentialRampToValueAtTime(f1*r,t+.012);o.g.gain.setValueAtTime(0,t);o.g.gain.linearRampToValueAtTime(vel*l,t+.0006);o.g.gain.exponentialRampToValueAtTime(.0001,t+d)});
+  [[1,.32,.075],[GLCTC_RAWSOUND()?1.88:2,.16,.05]].forEach(([r,l,d])=>{const o=osc(f1*r*1.1/pitch,'sine',d+.02);o.g.disconnect();o.g.connect(sat);o.o.frequency.exponentialRampToValueAtTime(f1*r,t+.012);o.g.gain.setValueAtTime(0,t);o.g.gain.linearRampToValueAtTime(vel*l,t+.0006);o.g.gain.exponentialRampToValueAtTime(.0001,t+d)});
   const sn=noise('highpass',1800,.13,2.2);sn.disconnect();sn.connect(sat);   /* 808 'snappy' */
   bn(2900,3.5,7.5,.11);bn(4300,3,3.6,.07);   /* the pitchy band - the chop character */
   [0,.007,.014].forEach(d=>bn(1300,1.6,3.2,.006,d));bn(1300,1.4,3.4,.09,.021);   /* 808 clap, cut short */
@@ -4907,7 +4918,7 @@ function trigger(index,velocity=.8,when){if(!state||!state.voices[index])return;
   noise('highpass',7500,.012,.45)}   /* the chirp / click on top */
  else if(type==='snare'&&window.GLCTC_HAT32&&blHF()){const len=Math.min(.6,Math.max(.26,dur*1.4)),sat=blSat(ctx,1.15);sat.connect(out);   /* JUNGLE STUDIO SNARE: tuned shell + a bright crack and a short room tail, hiss band removed */
   const sn=blSnap(215*pitch,170,300),a=osc(sn,'triangle',.2);a.g.disconnect();a.g.connect(sat);a.o.frequency.setValueAtTime(sn*1.35,t);a.o.frequency.exponentialRampToValueAtTime(sn,t+.03);a.g.gain.setValueAtTime(0,t);a.g.gain.linearRampToValueAtTime(vel*1.3,t+.001);a.g.gain.exponentialRampToValueAtTime(.0001,t+.24);
-  const b=osc(sn*2,'sine',.12);b.g.disconnect();b.g.connect(sat);b.o.frequency.setValueAtTime(sn*2.42,t);b.o.frequency.exponentialRampToValueAtTime(sn*2,t+.025);b.g.gain.setValueAtTime(0,t);b.g.gain.linearRampToValueAtTime(vel*.6,t+.001);b.g.gain.exponentialRampToValueAtTime(.0001,t+.15);
+  const s2=GLCTC_RAWSOUND()?1.82:2,b=osc(sn*s2,'sine',.12);b.g.disconnect();b.g.connect(sat);b.o.frequency.setValueAtTime(sn*s2*1.209,t);b.o.frequency.exponentialRampToValueAtTime(sn*s2,t+.025);b.g.gain.setValueAtTime(0,t);b.g.gain.linearRampToValueAtTime(vel*.6,t+.001);b.g.gain.exponentialRampToValueAtTime(.0001,t+.15);
   noise('bandpass',3600,len*.85,2.0);noise('bandpass',1500,len,1.3);noise('bandpass',700,len*.6,.9);noise('highpass',6500,.04,.2)}
  else if(type==='snare'){const len=Math.min(.5,Math.max(.09,dur)),sat=blSat(ctx,1.3);sat.connect(out);
   const sn=blSnap(182*pitch,150,260),a=osc(sn*1.12/pitch,'triangle',.2);a.g.disconnect();a.g.connect(sat);a.o.frequency.exponentialRampToValueAtTime(Math.max(60,sn),t+.03);a.g.gain.setValueAtTime(0,t);a.g.gain.linearRampToValueAtTime(vel*.6,t+.001);a.g.gain.exponentialRampToValueAtTime(.0001,t+Math.min(.16,len*.7));
@@ -4928,14 +4939,14 @@ function trigger(index,velocity=.8,when){if(!state||!state.voices[index])return;
  else if(type==='rim'){const len=Math.min(.09,Math.max(.03,dur)),sat=blSat(ctx,1.6);sat.connect(out);
   const rb=blSnap(860*pitch,690,1060)/pitch;   /* v137 rim on the key root / fifth */
   const a=osc(rb*2,'triangle',len);a.g.disconnect();a.g.connect(sat);a.g.gain.setValueAtTime(0,t);a.g.gain.linearRampToValueAtTime(vel*.4,t+.0006);a.g.gain.exponentialRampToValueAtTime(.0001,t+len*.7);
-  const b=osc(rb,'sine',len);b.g.disconnect();b.g.connect(sat);b.o.frequency.setValueAtTime(rb*1.131*pitch,t);b.o.frequency.exponentialRampToValueAtTime(Math.max(200,rb*pitch),t+.02);b.g.gain.setValueAtTime(0,t);b.g.gain.linearRampToValueAtTime(vel*.62,t+.0006);b.g.gain.exponentialRampToValueAtTime(.0001,t+len);
+  const b=osc(rb,'sine',len);b.g.disconnect();b.g.connect(sat);const rq=GLCTC_RAWSOUND()?.884:1;b.o.frequency.setValueAtTime(rb*1.131*rq*pitch,t);b.o.frequency.exponentialRampToValueAtTime(Math.max(200,rb*rq*pitch),t+.02);b.g.gain.setValueAtTime(0,t);b.g.gain.linearRampToValueAtTime(vel*.62,t+.0006);b.g.gain.exponentialRampToValueAtTime(.0001,t+len);
   const c2=osc(rb/2,'sine',len);c2.g.disconnect();c2.g.connect(sat);c2.g.gain.setValueAtTime(0,t);c2.g.gain.linearRampToValueAtTime(vel*.25,t+.0008);c2.g.gain.exponentialRampToValueAtTime(.0001,t+len*.8);
   noise('bandpass',3300,.018,.42);noise('highpass',7000,.007,.25)}
- else if(type==='sub'){const f=blSnap(55*pitch,41,66)/pitch,len=Math.max(.15,dur);const a=osc(f*2.4,'sine',len+.05);a.o.frequency.setValueAtTime(Math.max(20,f*2.4*pitch),t);a.o.frequency.exponentialRampToValueAtTime(Math.max(20,f*pitch),t+.045);a.g.gain.setValueAtTime(.0001,t);a.g.gain.linearRampToValueAtTime(vel,t+.003);a.g.gain.setValueAtTime(vel,t+.07);a.g.gain.exponentialRampToValueAtTime(.0001,t+len);const h=osc(f*2,'sine',len*.7+.05);h.o.frequency.setValueAtTime(Math.max(20,f*2*pitch),t);h.g.gain.setValueAtTime(vel*.3,t);h.g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(.1,len*.7));const h3=osc(f*3,'sine',.2);h3.o.frequency.setValueAtTime(Math.max(20,f*3*pitch),t);h3.g.gain.setValueAtTime(vel*.1,t);h3.g.gain.exponentialRampToValueAtTime(.0001,t+.16)}   /* harmonics let the sub read on small speakers */
+ else if(type==='sub'){const f=(GLCTC_RAWSOUND()?55*pitch:blSnap(55*pitch,41,66))/pitch,len=Math.max(.15,dur);const a=osc(f*2.4,'sine',len+.05);a.o.frequency.setValueAtTime(Math.max(20,f*2.4*pitch),t);a.o.frequency.exponentialRampToValueAtTime(Math.max(20,f*pitch),t+.045);a.g.gain.setValueAtTime(.0001,t);a.g.gain.linearRampToValueAtTime(vel,t+.003);a.g.gain.setValueAtTime(vel,t+.07);a.g.gain.exponentialRampToValueAtTime(.0001,t+len);const h=osc(f*2,'sine',len*.7+.05);h.o.frequency.setValueAtTime(Math.max(20,f*2*pitch),t);h.g.gain.setValueAtTime(vel*.3,t);h.g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(.1,len*.7));const h3=osc(f*3,'sine',.2);h3.o.frequency.setValueAtTime(Math.max(20,f*3*pitch),t);h3.g.gain.setValueAtTime(vel*.1,t);h3.g.gain.exponentialRampToValueAtTime(.0001,t+.16)}   /* harmonics let the sub read on small speakers */
  else if(type==='cow'){const len=Math.min(.5,Math.max(.08,dur)),bp=ctx.createBiquadFilter();bp.type='bandpass';bp.frequency.value=1300;bp.Q.value=.5;bp.connect(out);const cb=(typeof blSnap==='function'?blSnap(540*pitch,470,640)/pitch:540);[cb,cb*1.4983].forEach((f,j)=>{const {g}=osc(f,'square',len);g.disconnect();g.connect(bp);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vel*(j?.4:.5),t+.001);g.gain.exponentialRampToValueAtTime(vel*.14,t+.03);g.gain.exponentialRampToValueAtTime(.0001,t+len)})}   /* v120: 808 cowbell, two-stage decay */
  else if(type==='perc2'&&window.GLCTC_HAT32&&blHF()){const len=Math.min(.16,Math.max(.07,dur*.5));   /* JUNGLE TAMBOURINE: a skin tap plus bright jingles */
   noise('highpass',6200,len,1.1*vel);noise('bandpass',8800,len*.8,.9*vel);noise('bandpass',4200,.02,.7*vel);noise('bandpass',11500,len*.6,.5*vel)}
-  else if(type==='perc1'||type==='perc2'){const f=blSnap((type==='perc1'?322:546)*pitch,type==='perc1'?270:450,type==='perc1'?405:680)/pitch/.7;const {o,g}=osc(f,type==='perc1'?'triangle':'sine',Math.min(.3,dur));o.frequency.setValueAtTime(f*pitch,t);o.frequency.exponentialRampToValueAtTime(Math.max(50,f*.7*pitch),t+.035);g.gain.setValueAtTime(vel,t);g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(.04,Math.min(.3,dur)));if(type==='perc2')noise('bandpass',2600,Math.min(.06,dur),.25)}
+  else if(type==='perc1'||type==='perc2'){const f=GLCTC_KEYDRUM((type==='perc1'?322:546)*pitch,type==='perc1'?270:450,type==='perc1'?405:680)/pitch/.7;const {o,g}=osc(f,type==='perc1'?'triangle':'sine',Math.min(.3,dur));o.frequency.setValueAtTime(f*pitch,t);o.frequency.exponentialRampToValueAtTime(Math.max(50,f*.7*pitch),t+.035);g.gain.setValueAtTime(vel,t);g.gain.exponentialRampToValueAtTime(.0001,t+Math.max(.04,Math.min(.3,dur)));if(type==='perc2')noise('bandpass',2600,Math.min(.06,dur),.25)}
  if(!sb&&window.GLCTC_DRUM_LAYER)try{GLCTC_DRUM_LAYER(ctx,type,t,vel,out,pitch,srcs,v,ctx===audioCtx?WSB('bl',masterGain):ctx.destination)}catch(e){}   /* v160 layers + shared room */
  let pending=srcs.length;for(const src of srcs)src.addEventListener('ended',()=>{try{src.disconnect()}catch(e){}if(--pending===0){try{out.disconnect()}catch(e){}}},{once:true});routeSource(ctx,index,out);out.gain.setValueAtTime(0,t);out.gain.linearRampToValueAtTime(1,t+.0012);/* v65: 1.2 ms fade-in = no click, keeps the punch */out.gain.setTargetAtTime(.0001,t+Math.max(.05,fadeDur),.04);$b('blMeter').style.width=Math.round(vel*100)+'%';setTimeout(()=>{$b('blMeter').style.width='0%'},120);
 }
@@ -5094,15 +5105,15 @@ const _blRenderAll=renderAll;renderAll=function(){const r=_blRenderAll.apply(thi
     Tuned to the song key in the 50-62 Hz pocket (techno pins 56 Hz), so it sits an octave above the jump-up sub. */
  window.GLCTC_909KICK=function(c,dest,t,vel){
   const p=PR['909'],B=60/(((window.GLCTC_CLOCK&&GLCTC_CLOCK.bpm)||170)),kd=Math.min(.4,.72*B),kx=3.9,kt=.018,kcl=Math.max(p.kc,1.15),kb=.42,ksat=2.6;
-  let f1=56;try{const q=56/((window.GLCTC_TUNING&&GLCTC_TUNING.ratio&&GLCTC_TUNING.ratio())||1);f1=GLCTC_INKEY(q,q*.7,q*1.45)}catch(e){}   /* IN KEY: the key note or its fifth nearest 56 Hz (some keys used to fall back to a fixed 56 Hz) */
+  let f1=56;try{const q=56/((window.GLCTC_TUNING&&GLCTC_TUNING.ratio&&GLCTC_TUNING.ratio())||1);f1=GLCTC_INKEY(q,q*.7,q*1.45);if(GLCTC_RAWSOUND()){const r=GLCTC_KICKHZ(47);f1=[r,r*1.4983,r*2].find(x=>x>=50&&x<=62)||56}}catch(e){}   /* IN KEY: the key note or its fifth nearest 56 Hz (some keys used to fall back to a fixed 56 Hz) */
   const hum=1+(Math.random()-.5)*.01;f1*=hum;const vq=Math.max(.15,Math.min(1.25,vel)),br=.6+.4*Math.min(1,vq);let endAt=t+.08;
   const out=c.createGain();out.gain.value=vel;out.connect(dest);
   const sh=c.createWaveShaper(),post=c.createGain(),body=c.createGain();sh.curve=satCurve(ksat);sh.oversample='2x';post.gain.value=.85;body.connect(sh);sh.connect(post);post.connect(out);
   const osc=(freq,wave,dur,amp,endFreq,tau,att=.001,d=out)=>{const o=window.GLCTC_TUNING.attach(c.createOscillator()),a=c.createGain();o.type=wave;o.frequency.setValueAtTime(Math.max(20,freq),t);if(endFreq!=null)o.frequency.setTargetAtTime(Math.max(20,endFreq),t,tau||dur*.25);a.gain.setValueAtTime(.0001,t);a.gain.linearRampToValueAtTime(Math.max(.0002,amp),t+att);a.gain.exponentialRampToValueAtTime(.0001,t+att+dur);o.connect(a);a.connect(d);o.start(t);o.stop(t+att+dur+.03);endAt=Math.max(endAt,t+att+dur+.05)};
   const ns=(dur,amp,type,freq,q,att)=>{const s=c.createBufferSource(),f=c.createBiquadFilter(),a=c.createGain();s.buffer=noiseBuffer(c);f.type=type;f.frequency.value=Math.min(freq,c.sampleRate*.45);f.Q.value=q;a.gain.setValueAtTime(.0001,t);a.gain.linearRampToValueAtTime(Math.max(.0002,amp),t+att);a.gain.exponentialRampToValueAtTime(.0001,t+att+dur);s.connect(f);f.connect(a);a.connect(out);s.start(t,Math.random()*1.5,dur+att+.03);endAt=Math.max(endAt,t+att+dur+.05)};
-  osc(f1*kx,p.kw,kd,.62,f1,kt,.0008,body);osc(f1*2,'triangle',kd*.35,.18,f1*GLCTC_KNOCK(f1),kt,.0008,body);
+  osc(f1*kx,p.kw,kd,.62,f1,kt,.0008,body);osc(f1*2,'triangle',kd*.35,.18,f1*GLCTC_KNOCK(f1,1.4983),kt,.0008,body);
   ns(.014,kcl*br,'bandpass',3200,.9,.0004);osc(900,'triangle',.01,.15*kcl*br,200,.004,.0003);
-  osc(f1*3.3,'sine',.075,kb*br,f1*GLCTC_KNOCK(f1),.012,.0006,body);osc(f1*8,'triangle',.032,kb*.45*br,f1*2*GLCTC_KNOCK(f1),.008,.0004,body);ns(.024,.55*kb*br,'bandpass',1700,1.1,.0005);
+  osc(f1*3.3,'sine',.075,kb*br,f1*GLCTC_KNOCK(f1,1.45),.012,.0006,body);osc(f1*8,'triangle',.032,kb*.45*br,f1*2*GLCTC_KNOCK(f1,1.5),.008,.0004,body);ns(.024,.55*kb*br,'bandpass',1700,1.1,.0005);
   try{window.GLCTC_PUNCH&&GLCTC_PUNCH.duck(t,vel,kd)}catch(e){}
   return endAt-t};
  function voice(v,vel=.8,when,opt){
@@ -5127,7 +5138,7 @@ const _blRenderAll=renderAll;renderAll=function(){const r=_blRenderAll.apply(thi
   if(v===0&&!opt&&window.GLCTC_HSKICK&&window.GLCTC_ISHS&&GLCTC_ISHS()){const HL=GLCTC_HSKICK(c,out,t,vel);try{window.GLCTC_PUNCH&&GLCTC_PUNCH.duck&&GLCTC_PUNCH.duck(t,vel,HL)}catch(e){}setTimeout(()=>{try{out.disconnect();ck.disconnect()}catch(e){}},Math.max(0,(t-c.currentTime+HL+.5)*1000));return}   /* HARDSTYLE v1 kick */
   const kitN=MK&&v<=4?MK:(opt?opt.kit:S.kit),chosen=MK&&v<=4||opt?'kit':(S.profiles[v]||'kit'),profile=chosen==='kit'?(kitProfile[kitN]||'909'):chosen;
   const kc=kitChar[kitN]||kitChar[909];let p=PR[profile]||PR['909'];
-  if(v===1)p=Object.assign({},p,{sf:GLCTC_INKEY(p.sf*kc.f,150,290)/kc.f});   /* IN KEY on every kit */
+  if(v===1&&(MK||!GLCTC_RAWSOUND()))p=Object.assign({},p,{sf:(MK?GLCTC_INKEY:GLCTC_KEYDRUM)(p.sf*kc.f,150,290)/kc.f});   /* IN KEY on every kit */
   if(MK&&(v<=2||v===3)&&window.GLCTC_PUNCH)try{p=GLCTC_PUNCH.shape(v,p,kc)||p}catch(e){}   /* v144 PUNCH: genre-tuned kick / snare / clap */
   const hum=1+(Math.random()-.5)*.01,vq=Math.max(.15,Math.min(1.25,vel)),br=.6+.4*Math.min(1,vq);
   // oscillator with fast pitch envelope and click-free attack
@@ -5143,11 +5154,11 @@ const _blRenderAll=renderAll;renderAll=function(){const r=_blRenderAll.apply(thi
   else switch(v){
    case 0:{ // KICK: sine/triangle body with fast pitch drop, soft-clipped, plus beater click and optional layers
     const f1=(window.GLCTC_KICKHZ?GLCTC_KICKHZ(p.kf*Math.pow(kc.f,.6)):p.kf*Math.pow(kc.f,.6))*hum,f0=f1*p.kx,   /* v184 deep kick */dur=p.kd*Math.pow(kc.d,.7),body=satBus(p.ksat);
-    osc(f0,p.kw,dur,.62,f1,p.kt,.0008,body);osc(f1*2,'triangle',dur*.35,.18,f1*GLCTC_KNOCK(f1),p.kt,.0008,body);
+    osc(f0,p.kw,dur,.62,f1,p.kt,.0008,body);osc(f1*2,'triangle',dur*.35,.18,f1*GLCTC_KNOCK(f1,1.4983),p.kt,.0008,body);
     if(p.wd)osc(f0,'sine',dur*.9,.26,f1,p.kt,.001,body,9);
     if(p.kc>0){ns(.014,1*p.kc*br*kc.b,'bandpass',3200*kc.b,0,.9,.0004);osc(900*kc.f,'triangle',.01,.15*p.kc*br,200,.004,.0003)}
     if(p.kn)ns(.2,.6*p.kn,'lowpass',2200,0,.7);
-    if(p.kb){osc(f1*3.3,'sine',.075,p.kb*br,f1*GLCTC_KNOCK(f1),.012,.0006,body);osc(f1*8,'triangle',.032,p.kb*.45*br,f1*2*GLCTC_KNOCK(f1),.008,.0004,body);ns(.024,.55*p.kb*br,'bandpass',1700*kc.b,0,1.1,.0005)}   /* v144: knock (90-600 Hz) + beater so the kick reads on small speakers */
+    if(p.kb){osc(f1*3.3,'sine',.075,p.kb*br,f1*GLCTC_KNOCK(f1,1.45),.012,.0006,body);osc(f1*8,'triangle',.032,p.kb*.45*br,f1*2*GLCTC_KNOCK(f1,1.5),.008,.0004,body);ns(.024,.55*p.kb*br,'bandpass',1700*kc.b,0,1.1,.0005)}   /* v144: knock (90-600 Hz) + beater so the kick reads on small speakers */
     if(!opt&&window.GLCTC_PUNCH)try{GLCTC_PUNCH.duck(t,vel,dur)}catch(e){}
     if(p.mt){osc(f1*7.3,'square',.05,.1,f1*4,.02,.0005);ns(.04,.9,'bandpass',4200,0,2)}
     break}
@@ -5175,18 +5186,18 @@ const _blRenderAll=renderAll;renderAll=function(){const r=_blRenderAll.apply(thi
     openHat={g:ck,t};
     break}
    case 5:case 6:case 7:{ // TOMS: pitch-dropping body, overtone and stick click
-    const b0=[92,132,190][v-5]*p.tf*Math.pow(kc.f,.7),base=GLCTC_INKEY(b0,b0*.79,b0*1.27)*hum,   /* IN KEY toms */dur=p.td*(1-(v-5)*.12)*Math.pow(kc.d,.6),body=satBus(1.3,.9);
-    osc(base*1.9,'sine',dur,.55,base,.045,.001,body);osc(base*2.6,'triangle',dur*.25,.14,base*GLCTC_KNOCK(base),.03,.001,body);
+    const b0=[92,132,190][v-5]*p.tf*Math.pow(kc.f,.7),base=GLCTC_KEYDRUM(b0,b0*.79,b0*1.27)*hum,   /* IN KEY toms */dur=p.td*(1-(v-5)*.12)*Math.pow(kc.d,.6),body=satBus(1.3,.9);
+    osc(base*1.9,'sine',dur,.55,base,.045,.001,body);osc(base*2.6,'triangle',dur*.25,.14,base*GLCTC_KNOCK(base,1.6),.03,.001,body);
     ns(.02,.4*p.tk*br*2,'bandpass',1800,0,1,.0005);
     if(p.wd)osc(base*1.9,'sine',dur*.85,.22,base*1.003,.045,.001,out,8);
     if(p.mt)osc(base*3.4,'square',.04,.06,base*3,.02,.0005);
     break}
    case 8:{ // RIMSHOT
-    {const rb=GLCTC_INKEY(1500,1240,1860);osc(rb*1.1*kc.f,'sine',.04,.32,rb,.02,.0003);osc(rb*.275*kc.f,'triangle',.05,.32,rb/4,.03,.0003)}ns(.02,.8*br,'bandpass',3800*kc.b,0,1.2,.0002);
+    {const el=GLCTC_SONGGENRE()==='electro',rb=el?GLCTC_INKEY(1500,1240,1860):GLCTC_KEYDRUM(1500,1240,1860),rt=el?rb/4:GLCTC_KEYDRUM(460,380,560);osc(rb*1.1*kc.f,'sine',.04,.32,rb,.02,.0003);osc(rt*(el?1.1:1.13)*kc.f,'triangle',.05,.32,rt,.03,.0003)}ns(.02,.8*br,'bandpass',3800*kc.b,0,1.2,.0002);
     break}
    case 9:{ // RIDE: soft metallic wash with bell partials
     metal(1.7,1.2,hatHp,hatBp,.85);ns(.9,.15,'highpass',7000);
-    [[538,.09,.7],[1214,.06,.45],[1805,.04,.3]].forEach(([f,a,d])=>osc(GLCTC_INKEY(f*kc.f,f*kc.f*.8,f*kc.f*1.26)*hum,'sine',d,a));
+    [[538,.09,.7],[1214,.06,.45],[1805,.04,.3]].forEach(([f,a,d])=>osc(GLCTC_KEYDRUM(f*kc.f,f*kc.f*.8,f*kc.f*1.26)*hum,'sine',d,a));
     break}
    case 10:{ // CRASH: long metallic burst with slow attack bloom
     metal(1.9,1.35,hatHp*.8,hatBp*.85,1.15,.003);ns(1.7,.3,'highpass',hatHp,0,.7,.003);
@@ -6242,7 +6253,7 @@ PRE.push(
 const PARTNER={'PSY · FOREST LEAD':'PSY LAYER · SUB BODY','PSY · SPIRAL ARP':'PSY LAYER · SUB BODY','PSY · MIDNIGHT PAD':'LAYER · AIR SHIMMER','TRANCE SUPERSAW':'LAYER · WARM BODY','SUPERNOVA LEAD':'LAYER · WARM BODY','HOOVER LEAD':'LAYER · WARM BODY','GALACTIC MASSIVE':'LAYER · WARM BODY','INFINITE PAD':'LAYER · AIR SHIMMER','WARP PAD':'LAYER · AIR SHIMMER','AURORA':'LAYER · AIR SHIMMER','JUPITER STRINGS':'LAYER · AIR SHIMMER'};
 PERF.push(['PSY LEAD + SUB BODY (DUAL)',2,'PSY · FOREST LEAD','PSY LAYER · SUB BODY'],['SUPERSAW + WARM BODY (DUAL)',2,'TRANCE SUPERSAW','LAYER · WARM BODY']);
 /* wide osc 2 detune is shared between both oscillators: same beating, centred on the note */
-PRE.forEach(p=>{const a=p[1];if(a&&typeof a==='object'&&!a.o1fine&&Math.abs(a.o2fine||0)>=12){a.o1fine=-a.o2fine/2;a.o2fine/=2}});
+PRE.forEach(p=>{const a=p[1];if(a&&typeof a==='object'&&!a.o1fine&&Math.abs(a.o2fine||0)>=12&&!/JUNGLE|REESE/.test(p[0])){a.o1fine=-a.o2fine/2;a.o2fine/=2}});
 const findPre=n=>PRE.find(p=>p[0]===n);window.GLCTC_GO_LIB={find:findPre,defPatch,defFx};
 function loadPresetInto(pi,name,withFx){const p=findPre(name);if(!p)return;ST.patches[pi]=Object.assign(defPatch(),p[1]);ST.names[pi]=name;if(withFx&&p[2])ST.fx=Object.assign(defFx(),p[2])}
 function userPatches(){try{return JSON.parse(localStorage.getItem(LSU)||'{}')}catch(e){return{}}}
@@ -8655,7 +8666,7 @@ function applyLimiter(){const c=audioCtx,l=c&&c._lim;if(!l)return;let T,R;if(ST.
  let nzB=null;const noiseB=c=>{if(nzB&&nzB.sampleRate===c.sampleRate)return nzB;nzB=c.createBuffer(1,c.sampleRate*3,c.sampleRate);const d=nzB.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;return nzB};
  /* IN KEY: while a song plays, the chord pads play the chord of the moment (they used to stay on the first chord) */
  const PSC={minor:[0,2,3,5,7,8,10],major:[0,2,4,5,7,9,11],phrygian:[0,1,3,5,7,8,10],dorian:[0,2,3,5,7,9,10],lydian:[0,2,4,6,7,9,11],mixolydian:[0,2,4,5,7,9,10]};
- function padChord(c,t){try{const P=window.GLCTC_SONG_PACK,sc=P&&PSC[P.scale];if(!sc||!Array.isArray(P.chords)||c!==audioCtx||!window.GLCTC_SONG||!GLCTC_SONG.running())return null;
+ function padChord(c,t){try{const P=window.GLCTC_SONG_PACK,sc=P&&PSC[P.scale];if(!sc||!Array.isArray(P.chords)||c!==audioCtx||GLCTC_RAWSOUND()||!window.GLCTC_SONG||!GLCTC_SONG.running())return null;
   const b=(((GLCTC_CLOCK.beatAt(t)+.06)%4)+4)%4,d=P.chords[b<2?0:1]|0,at=k=>sc[(((d+k)%7)+7)%7]+12*Math.floor((d+k)/7),dn=at(0)>6?12:0;return[0,2,4,6].map(k=>at(k)-dn)}catch(e){return null}}
  function synth(c,k,vel,t,dest,tune,dec){
   const r=Math.pow(2,tune/12),hum=1+(Math.random()-.5)*.008;
@@ -8670,7 +8681,7 @@ function applyLimiter(){const c=audioCtx,l=c&&c._lim;if(!l)return;let T,R;if(ST.
    case 3:metal(.09*dec,3.2,6000*r,10600,r);n('highpass',7200*r,.08*dec,.21,.7,.0006);break;
    case 4:metal(.55*dec,2.6,5400*r,10600,r);n('highpass',6500*r,.44*dec,.19,.7,.001);break;
    case 5:{const f=92*r;o('sine',f*1.9,f,.42*dec,.55,.001,.045);o('triangle',f*2.6,f*1.4983,.1*dec,.14,.001,.03);n('bandpass',1800,.02,.4,1,.0005);break}
-   case 6:o('sine',1650*r,1500*r,.04,.32,.0003,.02);o('triangle',424*r,375*r,.05,.32,.0003,.03);n('bandpass',3800,.02,.8,1.2,.0002);break;
+   case 6:o('sine',1650*r,1500*r,.04,.32,.0003,.02);if(GLCTC_SONGGENRE()==='electro')o('triangle',424*r,375*r,.05,.32,.0003,.03);else o('triangle',520*r,460*r,.05,.32,.0003,.03);n('bandpass',3800,.02,.8,1.2,.0002);break;
    case 7:{const f=330*r;o('sine',f*1.18,f,.24*dec,.6,.001,.03);o('triangle',f*1.9,f*1.5,.08*dec,.15,.001,.02);n('bandpass',1900,.025,.45,1.2,.0006);break}
    case 8:{const f=55*r;o('sine',f,null,.75*dec,.85,.004);o('triangle',f*2,null,.4*dec,.14,.004);break}
    case 9:{const f=110*r;fo('sawtooth',f,.4*dec,.5,5000,500,4);fo('square',f*.5,.4*dec,.3,1200,300,1);break}
@@ -11171,7 +11182,7 @@ document.addEventListener('dragstart',e=>{if(e.target.closest('button,.pad,.vx-p
   const perc=/^(tribalhouse|afrohouse|amapiano|reggae|ska|meditation)$/.test(genre);
   /* v162: melodies keep their full density - they are PHRASED instead: a velocity arc across each 2-bar phrase,
      stepwise notes joined legato, leaps and the phrase's last note left detached */
-  try{if(pack.go&&Array.isArray(pack.go.pats))[0,1,5].forEach(k=>window.GLCTC_PHRASE&&GLCTC_PHRASE(pack.go.pats[k],r));if(pack.go16)pack.go16.pats.forEach(p=>window.GLCTC_PHRASE&&GLCTC_PHRASE(p,Math.random))}catch(e){console.warn('phrase',e)}
+  try{if(pack.go&&Array.isArray(pack.go.pats))[0,1,5].forEach(k=>window.GLCTC_PHRASE&&GLCTC_PHRASE(pack.go.pats[k],r));if(pack.go16)pack.go16.pats.forEach(p=>window.GLCTC_PHRASE&&GLCTC_PHRASE(p,()=>.5))}catch(e){console.warn('phrase',e)}
   /* 80LA8: one percussion colour per groove, ghost snares kept to two a bar */
   try{if(pack.bl&&Array.isArray(pack.bl.patterns))pack.bl.patterns.forEach((P,k)=>{const S=P&&P.steps;if(!S)return;
    if(k<=1&&!hand&&!perc){const hits=v=>(S[v]||[]).filter(x=>x&&x.on).length,aux=[5,6,7,8,9,10,11].filter(v=>hits(v)>0);
@@ -11220,7 +11231,7 @@ document.addEventListener('dragstart',e=>{if(e.target.closest('button,.pad,.vx-p
    s.start(t,Math.random()*1.2);s.stop(t0+end+.03);srcs.push(s)};
   try{
    if(type==='snare'){   /* shell tone under the crack + a wire rattle just behind it */
-    const o=c.createOscillator(),g=c.createGain();let f=Math.max(120,Math.min(260,176*pitch));try{const h=window.GLCTC_SONG_HARM;if(h&&Number.isFinite(+h.key)){let best=f,bd=1e9;for(const st of [0,7])for(let m=36;m<72;m++){if(((m-(+h.key)-st)%12+12)%12)continue;const hz=440*Math.pow(2,(m-69)/12),d=Math.abs(Math.log2(hz/f));if(d<bd&&hz>110&&hz<280){bd=d;best=hz}}f=best}}catch(e){}try{window.GLCTC_TUNING&&GLCTC_TUNING.attach(o)}catch(e){}o.type='sine';o.frequency.setValueAtTime(f*1.4,t);o.frequency.exponentialRampToValueAtTime(f,t+.035);   /* IN KEY: lands on the key note (it slid a semitone below it) */
+    const o=c.createOscillator(),g=c.createGain();let f=Math.max(120,Math.min(260,176*pitch));try{const h=window.GLCTC_SONG_HARM;if(h&&Number.isFinite(+h.key)){let best=f,bd=1e9;for(const st of [0,7])for(let m=36;m<72;m++){if(((m-(+h.key)-st)%12+12)%12)continue;const hz=440*Math.pow(2,(m-69)/12),d=Math.abs(Math.log2(hz/f));if(d<bd&&hz>110&&hz<280){bd=d;best=hz}}f=best}}catch(e){}try{window.GLCTC_TUNING&&GLCTC_TUNING.attach(o)}catch(e){}o.type='sine';const rs=GLCTC_RAWSOUND();o.frequency.setValueAtTime(f*(rs?1.35:1.4),t);o.frequency.exponentialRampToValueAtTime(f*(rs?.94:1),t+.035);   /* IN KEY: lands on the key note (it slid a semitone below it) */
     env(g,vel*.28,.0012,.13);o.connect(g);g.connect(out);o.start(t);o.stop(t+.16);srcs.push(o);
     ns('bandpass',4300,.9,vel*.17,.17,.003,-.12);ns('bandpass',5600,.9,vel*.13,.15,.006,.14)}
    else if(type==='clap'){   /* the clap's hands spread across the stereo field */
@@ -11262,7 +11273,7 @@ document.addEventListener('dragstart',e=>{if(e.target.closest('button,.pad,.vx-p
  window.GLCTC_VAR=function(kind,type){if(!on())return 1;return 1+rnd((kind==='p'?VP:VD)[type]??.05)};
 
  /* ---------- SKIN: struck-membrane model ---------- */
- const MODES=[1,1.4983,2,2.6697,2.9966,4];   /* IN KEY: a tuned drum - fifth, octave, 11th, 12th (a raw skin's 1.59x / 2.14x / 2.30x overtones sit between the notes) */
+ const SKIN=[1,1.594,2.136,2.296,2.653,2.918];
  const KIND={
   tom:  {amp:[1,.5,.32,.2,.12,.08],dec:1,bend:.16,bendT:.045,slap:.16,slapF:6,slapQ:.8,slapD:.012,click:.06,gain:1.6},
   conga:{amp:[1,.42,.2,.16,.08,.05],dec:1,bend:.05,bendT:.02,slap:.24,slapF:9,slapQ:1,slapD:.014,click:.05,gain:1.4},
@@ -11274,17 +11285,17 @@ document.addEventListener('dragstart',e=>{if(e.target.closest('button,.pad,.vx-p
  window.GLCTC_MEMBRANE=function(c,dest,t,vel,kind,f,len,srcs){const K=KIND[kind]||KIND.tom;vel*=K.gain||1;
   f*=1+rnd(.006);const pos=.75+Math.random()*.5,L=Math.max(.05,len*K.dec*(1+rnd(.08)));
   const nModes=c.sampleRate<40000?5:6;const NORM=1+.35*(K.amp.slice(1).reduce((x,y)=>x+y,0));
-  const kn=(window.GLCTC_KNOCK?GLCTC_KNOCK(f):1.4983)/1.4983;for(let m=0;m<nModes;m++){const fr=f*MODES[m]*(m===1||m===4?kn:1);if(fr>c.sampleRate*.45)break;
+  const rs=GLCTC_RAWSOUND(),MO=rs?SKIN:GLCTC_SKIN(f);for(let m=0;m<nModes;m++){const fr=f*MO[m];if(fr>c.sampleRate*.45)break;
    const a=K.amp[m]*(m?Math.pow(pos,m):1)*vel*.62/NORM,d=L/(1+m*.85),at=.0012+(m?.0004+Math.random()*.0016:0);if(a<.004)continue;   /* staggered mode onsets: no stacked peak */
    const o=tune(c.createOscillator()),g=c.createGain();o.type='sine';
-   o.frequency.setValueAtTime(fr*(1+K.bend),t);o.frequency.setTargetAtTime(fr,t+.001,K.bendT/(1+m*.7));   /* short overtones settle on their note before they fade */
+   o.frequency.setValueAtTime(fr*(1+K.bend),t);o.frequency.setTargetAtTime(fr,t+.001,rs?K.bendT:K.bendT/(1+m*.7));   /* short overtones settle on their note before they fade */
    g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(a,t+at);g.gain.exponentialRampToValueAtTime(.0001,t+at+d);
    o.connect(g);g.connect(dest);o.start(t);o.stop(t+d+.03);if(srcs)srcs.push(o)}
   const ns=(type,fc,q,amp,dur)=>{const s=c.createBufferSource(),fl=c.createBiquadFilter(),g=c.createGain();s.buffer=nb(c);fl.type=type;fl.frequency.value=Math.min(fc,c.sampleRate*.45);fl.Q.value=q;
    g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(Math.max(.0002,amp*vel),t+.0008);g.gain.exponentialRampToValueAtTime(.0001,t+dur);s.connect(fl);fl.connect(g);g.connect(dest);s.start(t,Math.random()*.4);s.stop(t+dur+.02);if(srcs)srcs.push(s)};
   ns('bandpass',Math.min(7000,f*K.slapF*(1+rnd(.1))),K.slapQ,K.slap*(.85+Math.random()*.3),K.slapD*(1+rnd(.15)));
   ns('highpass',5500,.7,K.click,.004);
-  if(K.thump){const o=tune(c.createOscillator()),g=c.createGain();o.type='sine';o.frequency.setValueAtTime(f*.68,t);o.frequency.exponentialRampToValueAtTime(f*.5,t+.08);
+  if(K.thump){const o=tune(c.createOscillator()),g=c.createGain();o.type='sine';o.frequency.setValueAtTime(f*(rs?.62:.68),t);o.frequency.exponentialRampToValueAtTime(f*(rs?.45:.5),t+.08);
    g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(K.thump*vel,t+.002);g.gain.exponentialRampToValueAtTime(.0001,t+.16);o.connect(g);g.connect(dest);o.start(t);o.stop(t+.2);if(srcs)srcs.push(o)}
   return L+.05};
  /* PAD-64 world kit: bongo hi / lo, conga slap, tumba, djembe now use the membrane model */
@@ -11510,16 +11521,22 @@ document.addEventListener('dragstart',e=>{if(e.target.closest('button,.pad,.vx-p
      for(let j=i+1;j<Math.min(16,i+(s.len||4));j++){const q=lr[j];if(q&&q.on&&pc(q.note-root)!==pc(s.n)){s.len=Math.max(1,j-i);break}}}})   /* and it never sustains under a different bass note */
   }catch(e){console.warn('one bass',e)}
   /* MELODY FIT */
+  const genreOf=p=>p.genre||'';
   try{const near=(q,c)=>c.some(t=>pc(t-q)===1||pc(q-t)===1),good=(q,c)=>c.includes(q)||sc.includes(q)&&!near(q,c);
    const fit=(p,rb)=>{if(!p||!Array.isArray(p.steps)||p.keepGates)return;
     p.steps.forEach((x,i)=>{if(!x||!x.on)return;const t=i*rb,at=t%4,h=at<2?0:1,left=2-at%2,len=(+x.g||.5)*rb,c0=tones(H[h]),q=pc(+x.n||0);
      const strong=t%1===0||len>=.45||t%.5===0&&len>=.25;if(!strong&&sc.includes(q))return;   /* a quick passing note of the scale is fine */
      const over=len>left+.4&&pc(semi(sc,H[0]))!==pc(semi(sc,H[1])),c1=over?tones(H[1-h]):null;   /* does it ring on under the next chord? */
-     if(good(q,c0)&&(!c1||good(q,c1)))return;
+     if(good(q,c0)&&(!c1||q===0||good(q,c1)))return;   /* a held key note is a pedal: it stays */
      let best=null,bs=99;for(let d=-4;d<=4;d++){const n=pc(q+d);if(!sc.includes(n)||!good(n,c0)||c1&&!good(n,c1))continue;const w=Math.abs(d)+(c0.includes(n)?0:1.2);if(w<bs){bs=w;best=d}}
      if(best!=null)x.n=(+x.n||0)+best;else if(over&&good(q,c0))x.g=Math.max(.3,left/rb*.92)})};   /* no note suits both chords: let go at the change */
-   if(pack.go&&Array.isArray(pack.go.pats))pack.go.pats.forEach(p=>fit(p,pack.go.rb||.25));
-   if(pack.go16)pack.go16.pats.forEach(p=>fit(p,.25))}catch(e){console.warn('melody fit',e)}
+   const fitRaw=p=>{if(!p||!Array.isArray(p.steps)||p.keepGates)return;p.steps.forEach((x,i)=>{if(!x||!x.on||!(i%4===0||(+x.g||0)>=1.2))return;
+     const ct=tones(H[(i%16)<8?0:1]),q=pc(+x.n||0);if(ct.includes(q))return;let best=null;
+     for(const t of ct){const up=pc(t-q),dn=pc(q-t);if(up===1||up===2&&!sc.includes(q)){if(best==null||up<Math.abs(best))best=up}if(dn===1&&(best==null||dn<Math.abs(best)))best=-dn}
+     if(best!=null)x.n=(+x.n||0)+best})};
+   if(pack.go&&Array.isArray(pack.go.pats)){if(GLCTC_RAWSOUND(genreOf(pack)))[0,1,5].forEach(k=>fitRaw(pack.go.pats[k]));else{if(!pack.go16){pack.go16={own:1,pats:[0,5].map(k=>JSON.parse(JSON.stringify(pack.go.pats[k])))};pack.go16.pats.forEach(fitRaw)}   /* the band's copy of the hook runs in 16ths */
+    pack.go.pats.forEach(p=>fit(p,pack.go.rb||.25))}}
+   if(pack.go16&&!pack.go16.own)pack.go16.pats.forEach(p=>fit(p,.25))}catch(e){console.warn('melody fit',e)}
   /* INTERLOCK: the stab plays in the lead's gaps */
   try{const s=pack.s101&&pack.s101.steps,p=pack.go&&pack.go.pats&&pack.go.pats[0];if(Array.isArray(s)&&p&&Array.isArray(p.steps)){
    const busy=new Set();p.steps.forEach((x,i)=>{if(x&&x.on)busy.add(i%16)});
@@ -13011,7 +13028,7 @@ const FILL_OFF=/^(ambient|meditation)$/;
 const songGenre=()=>(window.GLCTC_NEW_SONG&&GLCTC_NEW_SONG.genre)||(byId('gscGenre')||{}).value||'techno';
 const hrand=n=>{n=(Math.floor(n)^0x9e3779b9)>>>0;n=Math.imul(n^(n>>>16),0x85ebca6b)>>>0;n=Math.imul(n^(n>>>13),0xc2b2ae35)>>>0;return((n^(n>>>16))>>>0)/4294967296};
 const songSeed=()=>{const v=+(window.GLCTC_NEW_SONG&&GLCTC_NEW_SONG.seed);return Number.isFinite(v)&&v?v:7};
-function transFor(idx){const g0=songGenre(),base=TRANS_POOL[g0]||['hp','lp','roll','stutter','drumsout'],ext=/^(ambient|meditation)$/.test(g0)?[]:/^(dnb|jungle|oldjungle|liquid)$/.test(g0)?['rewind','drumsout','stutter','lp']:['hp','lp','roll','stutter','drumsout'],pool=[...new Set(base.concat(ext))];   /* SONG FX DNA: wider pool */const builds=S.secs.map((x,i)=>x.kind==='build'?i:-1).filter(i=>i>=0),o=builds.indexOf(idx);
+function transFor(idx){const g0=GLCTC_SONGGENRE(),base=TRANS_POOL[g0]||['hp','lp','roll','stutter','drumsout'],ext=/^(ambient|meditation)$/.test(g0)?[]:/^(dnb|jungle|oldjungle|liquid)$/.test(g0)?['rewind','drumsout','stutter','lp']:['hp','lp','roll','stutter','drumsout'],pool=[...new Set(base.concat(ext))];   /* SONG FX DNA: wider pool */const builds=S.secs.map((x,i)=>x.kind==='build'?i:-1).filter(i=>i>=0),o=builds.indexOf(idx);
  let k=Math.floor(hrand(songSeed()+idx*977)*pool.length)%pool.length;if(o>0){const p=transFor(builds[o-1]);if(pool[k]===p)k=(k+1)%pool.length}return pool[k]}
 const modOn=(k,i)=>{const m=MODS.find(x=>x.k===k);return !!m&&eff(m,i)>=0};
 function hitBL(v,vel,t){try{const A=window.GLCTC_80LA8_INPUT;if(A&&A.trigger)GLCTC_CLOCK.within('bl',()=>A.trigger(v,vel,t))}catch(e){}}
@@ -13053,9 +13070,9 @@ function fxSection(idx,tStart){
   if(style==='roll'&&modOn('bl',idx)){const fast=K.bpm<150,len=Math.min(sec.bars*S.barBeats,2*S.barBeats);let b=endBeat-len,i=0;
    while(b<endBeat-1-1e-6&&i<96){const left=endBeat-1-b,st=left>S.barBeats?.5:left>S.barBeats/2?.25:(fast?.125:.25);hitBL(1,Math.min(1,.28+.72*(b-(endBeat-len))/(len-1)),K.timeOfBeat(b));b+=st;i++}}
   /* fills at the end of a section that runs into the next part (builds have their own lead-in) */
-  else if(sec.kind!=='build'&&!FILL_OFF.test(songGenre())&&!/^(dnb|jungle|oldjungle|liquid)$/.test(songGenre())&&modOn('bl',idx)&&nextKind&&nextKind!=='build'&&sec.bars>=4&&hrand(songSeed()*5+idx*17)<.8)fillAt(idx,endBeat,K);
+  else if(sec.kind!=='build'&&!FILL_OFF.test(GLCTC_SONGGENRE())&&!/^(dnb|jungle|oldjungle|liquid)$/.test(GLCTC_SONGGENRE())&&modOn('bl',idx)&&nextKind&&nextKind!=='build'&&sec.bars>=4&&hrand(songSeed()*5+idx*17)<.8)fillAt(idx,endBeat,K);
   /* crash on the downbeat of every drop, breakdown and new verse (the drop keeps its boom + sweep too) */
-  if((sec.kind==='drop'||sec.kind==='break'||(sec.kind==='verse'&&idx>0))&&tStart>=S.ctx.currentTime-.03&&!FILL_OFF.test(songGenre())&&(()=>{const D=window.GLCTC_SONGFX&&GLCTC_SONGFX();return !D||D.crash||(sec.kind==='drop'&&D.impact==='none')})())crashAt(tStart,sec.kind==='drop'?.075:.05);
+  if((sec.kind==='drop'||sec.kind==='break'||(sec.kind==='verse'&&idx>0))&&tStart>=S.ctx.currentTime-.03&&!FILL_OFF.test(GLCTC_SONGGENRE())&&(()=>{const D=window.GLCTC_SONGFX&&GLCTC_SONGFX();return !D||D.crash||(sec.kind==='drop'&&D.impact==='none')})())crashAt(tStart,sec.kind==='drop'?.075:.05);
  }
  /* STUTTER GATE and DRUMS OUT move the channel gains, so they are written after this bar line's level moves */
  if(style==='stutter'||style==='drumsout'||style==='rewind'){const sty=style;Promise.resolve().then(()=>{try{
@@ -13067,7 +13084,7 @@ function fxSection(idx,tStart){
     g.setValueAtTime(g0,t);g.setValueAtTime(g0,Math.max(t,te-.003));g.linearRampToValueAtTime(0,te);g.setValueAtTime(0,K.timeOfBeat(b+st)-.003);g.linearRampToValueAtTime(g0,K.timeOfBeat(b+st));b+=st;n++}
    g.setValueAtTime(g0,tEnd)});
   if(sty==='rewind'){const c=S.ctx,t1=K.timeOfBeat(endBeat-S.barBeats),fire=()=>{try{window.GLCTC_BREAK&&GLCTC_BREAK.rewind(c,Math.max(c.currentTime+.02,t1),c._mg||c.destination)}catch(e){}},w=(t1-c.currentTime-.15)*1000;if(w>0)setTimeout(fire,w);else fire()}
-  if(sty==='drumsout'&&modOn('bl',idx)&&!/^(dnb|jungle|oldjungle|liquid)$/.test(songGenre())){const T=b=>K.timeOfBeat(b);[[-1,6],[-.75,6],[-.5,5],[-.25,5]].forEach(([o,v],i)=>hitBL(v,.7+.08*i,T(endBeat+o)))}   /* tom pickup back into the drop */
+  if(sty==='drumsout'&&modOn('bl',idx)&&!/^(dnb|jungle|oldjungle|liquid)$/.test(GLCTC_SONGGENRE())){const T=b=>K.timeOfBeat(b);[[-1,6],[-.75,6],[-.5,5],[-.25,5]].forEach(([o,v],i)=>hitBL(v,.7+.08*i,T(endBeat+o)))}   /* tom pickup back into the drop */
  }catch(e){}})}
  try{dropFx(idx,sec,tStart,tEnd,gap?tGap:tEnd-.02,nextKind,style)}catch(e){console.warn('drop fx',e)}
 }
@@ -13086,7 +13103,7 @@ function dropFx(idx,sec,tStart,tEnd,tGap,nextKind,style){
  const D=window.GLCTC_SONGFX?GLCTC_SONGFX():null,P=Object.assign({},DROPFX[genre]||DROPFX.techno);   /* SONG FX DNA */
  if(D){if(D.riser==='none')P.riser=0;if(D.riser==='dark')P.top=Math.min(P.top||9500,2500);if(D.impact==='none')P.boom=0;if(D.down==='none')P.down=0}
  const BH=D&&D.impact==='deep'?[70,36]:D&&D.impact==='high'?[150,55]:[90,48];
- {let f=window.GLCTC_KICKHZ?GLCTC_KICKHZ(47):BH[1];const H=window.GLCTC_SONG_HARM;if(H&&Number.isFinite(+H.key))f=440*Math.pow(2,((((+H.key)%12)+12)%12-9)/12);const lo=Math.max(34,BH[1]*.74);while(f>=lo*2)f/=2;while(f<lo)f*=2;BH[0]*=f/BH[1];BH[1]=f}   /* IN KEY: the boom rests on the song's root note */
+ const rawFx=GLCTC_RAWSOUND();if(!rawFx){let f=window.GLCTC_KICKHZ?GLCTC_KICKHZ(47):BH[1];const H=window.GLCTC_SONG_HARM;if(H&&Number.isFinite(+H.key))f=440*Math.pow(2,((((+H.key)%12)+12)%12-9)/12);const lo=Math.max(34,BH[1]*.74);while(f>=lo*2)f/=2;while(f<lo)f*=2;BH[0]*=f/BH[1];BH[1]=f}   /* IN KEY: the boom rests on the song's root note */
  const noise=(type,f0,f1,t0,t1,amp,q,fadeIn)=>{if(t1<=t0+.05||t1<now)return;const s=c.createBufferSource(),f=c.createBiquadFilter(),g=c.createGain(),p=c.createStereoPanner();
   s.buffer=dropNoiseBuf(c);s.loop=true;f.type=type;f.Q.value=q||1.2;f.frequency.setValueAtTime(f0,t0);f.frequency.exponentialRampToValueAtTime(f1,t1);
   g.gain.setValueAtTime(.0001,t0);if(fadeIn){g.gain.exponentialRampToValueAtTime(amp,t1-.01)}else{g.gain.linearRampToValueAtTime(amp,t0+.01);g.gain.exponentialRampToValueAtTime(.0001,t1)}
@@ -13098,7 +13115,7 @@ function dropFx(idx,sec,tStart,tEnd,tGap,nextKind,style){
  }
  if(sec.kind==='drop'&&tStart>=now-.05){
   if(P.boom>0){const o=window.GLCTC_TUNING?GLCTC_TUNING.attach(c.createOscillator()):c.createOscillator(),lp=c.createBiquadFilter(),g=c.createGain();o.type='sine';
-   o.frequency.setValueAtTime(BH[0],tStart);o.frequency.exponentialRampToValueAtTime(BH[1],tStart+.22);lp.type='lowpass';lp.frequency.value=200;
+   o.frequency.setValueAtTime(BH[0],tStart);o.frequency.exponentialRampToValueAtTime(BH[1],tStart+(rawFx?.7:.22));lp.type='lowpass';lp.frequency.value=200;
    g.gain.setValueAtTime(.0001,tStart);g.gain.linearRampToValueAtTime(P.boom,tStart+.012);g.gain.exponentialRampToValueAtTime(.0001,tStart+1.4);
    o.connect(lp);lp.connect(g);g.connect(dest);o.start(tStart);o.stop(tStart+1.5)}
   if(P.down>0)noise('highpass',7000,250,tStart,tStart+Math.min(3,K.timeOfBeat(K.beatAt(tStart)+S.barBeats*2)-tStart),P.down,.9,false);
@@ -13133,7 +13150,7 @@ function applyPresets(force){
   if(force||el.value!==v){el.value=v;fire(el)}
  });
  wsRetune();
- try{const g=(byId('gscGenre')||{}).value||songGenre();window.GLCTC_GO_DOUBLE&&GLCTC_GO_DOUBLE(g);window.GLCTC_MODTRIM_APPLY&&GLCTC_MODTRIM_APPLY(g);setTimeout(()=>{try{GLCTC_GO_DOUBLE(g);GLCTC_MODTRIM_APPLY(g)}catch(e){}},250);setTimeout(()=>{try{window.GLCTC_PANMAP&&GLCTC_PANMAP.apply(g)}catch(e){}},450)}catch(e){}   /* DOUBLE v1: GALACTIC ONE layer B for the genre */
+ try{const g=(byId('gscGenre')||{}).value||GLCTC_SONGGENRE();window.GLCTC_GO_DOUBLE&&GLCTC_GO_DOUBLE(g);window.GLCTC_MODTRIM_APPLY&&GLCTC_MODTRIM_APPLY(g);setTimeout(()=>{try{GLCTC_GO_DOUBLE(g);GLCTC_MODTRIM_APPLY(g)}catch(e){}},250);setTimeout(()=>{try{window.GLCTC_PANMAP&&GLCTC_PANMAP.apply(g)}catch(e){}},450)}catch(e){}   /* DOUBLE v1: GALACTIC ONE layer B for the genre */
 }
 {const wsSel=()=>{const m=MODS.find(x=>x.k==='ws');return m&&byId(m.preset)};setTimeout(()=>{const e=wsSel();if(e)e.addEventListener('change',()=>setTimeout(wsRetune,0))},0)}
 function setBtn(){
@@ -13555,9 +13572,10 @@ for(const _g in CLEAN)G[_g]=JSON.parse(JSON.stringify(CLEAN[_g]));window.GLCTC_G
    return[mainP,grooveArp,sparse,buildArp,counter,peakArp,pulse,pad]}
   return[mainP,altP,sparse,rise,counter,drop2,pulse,pad]}
  /* GALACTIC ONE plays 8ths in most genres while the instrument band plays the same hook in 16ths: write the line twice from the same
-    dice, so both follow the chord that is really sounding under them (the lead used to follow a chord change that came twice as late) */
+    dice, so both follow the chord that is really sounding under them (Electro; the other genres keep their melody and only nudge the
+    notes that clash, see MELODY FIT) */
  let hook16=null;
- function goLine(r,key){hook16=null;if(!(window.GLCTC_GO_8THS&&GLCTC_GO_8THS(F.g)))return goPats(r,key);
+ function goLine(r,key){hook16=null;if(F.g!=='electro'||!(window.GLCTC_GO_8THS&&GLCTC_GO_8THS(F.g)))return goPats(r,key);
   const a=[],b=[],q=F.rnd;let out;try{F.rnd=()=>{const v=q();b.push(v);return v};ST8=true;out=goPats(()=>{const v=r();a.push(v);return v},key);ST8=false;let i=0,j=0;F.rnd=()=>j<b.length?b[j++]:q();const g=goPats(()=>i<a.length?a[i++]:r(),key);hook16=[g[0],g[5]]}finally{ST8=false;F.rnd=q}
   return out}
  /* ---------------- 0010110: stab / keys ---------------- */
@@ -13631,7 +13649,8 @@ for(const _g in CLEAN)G[_g]=JSON.parse(JSON.stringify(CLEAN[_g]));window.GLCTC_G
  /* v137: natural pitch of every pitched drum (at the A440 reference - the shared chakra tuning shifts them with the band) */
  const DRUM_K={0:50,1:190,5:92,6:375,7:330,15:72},DRUM_N={'BONGO HI':430,'BONGO LO':300,'CONGA SLAP':360,'TUMBA':165,'TIMBALE':480,'COWBELL':587,'CLAVE':2500,'AGOGO':880,'CAJON':140,'TABLA':520,'DJEMBE':200,'WOODBLOCK':1080,'TRIANGLE':4200};
  const drumTune=(f,key)=>{const m=69+12*Math.log2(f/440);let best=0,bd=99;[key,key+7].forEach(t=>{let d=(((t-m)%12)+12)%12;if(d>=6)d-=12;if(Math.abs(d)<Math.abs(bd)){bd=d;best=d}});return Math.round(best*100)/100};
- function wsTune(kind,lane,H){if(!H)return null;if(kind<16){if([8,9,10,12].includes(kind))return wrap(H.key-9);if(kind===11)return wrap(H.key);   /* IN KEY: by the SOUND in the slot - a kick or stab moved to another pad was tuned as if it were the old one */ return DRUM_K[kind]!=null?drumTune(DRUM_K[kind],H.key):null}
+ const nearPent=(f,H)=>{const m=69+12*Math.log2(f/440);let best=0,bd=99;for(const p of /^(major|lydian|mixolydian)$/.test(H.scale||Gg.scale)?[0,2,4,7,9]:[0,3,5,7,10]){let d=((((H.key+p)-m)%12)+12)%12;if(d>6)d-=12;if(Math.abs(d)<bd){bd=Math.abs(d);best=d}}return f*Math.pow(2,best/12)};
+ function wsTune(kind,lane,H){if(!H)return null;if(kind<16){if([8,9,10,12].includes(kind))return wrap(H.key-9);if(kind===11)return wrap(H.key);   /* IN KEY: by the SOUND in the slot - a kick or stab moved to another pad was tuned as if it were the old one */ if(kind===6&&F.g!=='electro')return Math.round(1200*Math.log2(nearPent(460,H)/460))/100;return DRUM_K[kind]!=null?drumTune(DRUM_K[kind],H.key):null}
   const n=((window.GLCTC_INSTR&&GLCTC_INSTR.NAMES)||[])[kind-16];if(DRUM_N[n]!=null)return drumTune(DRUM_N[n],H.key);if(INST_PC[n]===undefined)return null;return wrap(H.key+(CHORDAL[n]?H.semiT:0)-INST_PC[n])}
  /* ---------------- SUB-01: sustained sub line under the bass ----------------
     follows the 30LEE rhythm on the chord roots, each note held to the next hit; busy rolling lines get one held note per beat */
@@ -14122,7 +14141,7 @@ let OWNB=false;
    bl:{patterns:drumsBL(handBL),swing},
    mine:{patterns:drumsMine(),bars:2,swing},
    lee:{patterns:bassLee(r,key,bassPair),length:16,swing},
-   s101:{steps:s101Pat(),root:(genre==='jungle'?36:48)+key+REG,scale:SC[scale]?scale:'minor',len:16},
+   s101:{steps:s101Pat(),root:(genre==='jungle'?38:48)+key+REG,scale:SC[scale]?scale:'minor',len:16},
    go:{pats:goLine(r,key),root:key,scale:scale==='pentatonic'?'minor':scale,swing:Math.min(1,(swing||0)/.62),oct:4+REG/12},
    vox:{steps:voxPat(),len:16,root:key,scale:scale==='pentatonic'?'minor pent':scale,oct:4+REG/12},   /* v138: the Vox gets the song's real scale (pentatonic songs were sung over a full minor scale) */
    ws:null};
@@ -14130,7 +14149,7 @@ let OWNB=false;
      One-bar 16th grid: kick on 1, 3 and the 3-and; snare on 2 and 4. The 2-bar Divine09 pattern
      repeats this backbone with independent syncopated kick/ghost-snare variations. */
   
-  pack.go.rb=hook16?.5:.25;if(hook16)pack.go16={pats:hook16,rb:.25};
+  pack.go.rb=window.GLCTC_GO_8THS&&GLCTC_GO_8THS(genre)?.5:.25;if(hook16)pack.go16={pats:hook16,rb:.25};
   {const w=wsPats(r,key,handBL,WS_KITS[opts.wsPreset]||null);pack.ws={pats:w.pats,bars:4,swing,tunes:w.tunes};pack.harm={key,semiT:w.semiT,scale};pack.sub={patterns:subPats(bassPair,SC[scale]||SC.minor,key),root:24+key+REG,swing};if(WS_KITS[opts.wsPreset])pack.flavour.perc='WORLD KIT'}
   if(beatName){pack.flavour.beat=beatName;pack.flavour.hat='BEAT · '+beatName;if(beatRef)pack.flavour.ref=beatRef}
   try{window.GLCTC_CLARIFY&&GLCTC_CLARIFY(pack,genre,handBL,r)}catch(e){console.warn('clarity pass',e)}   /* v160 */
@@ -15311,7 +15330,7 @@ function fitRemix(beats){
  if(!Number.isFinite(beats)||beats<=0)return;
  const [num,den]=String(byId('timeSig')?.value||'4/4').split('/').map(Number),bb=num*4/den||4;
  const totalBars=Math.max(1,Math.ceil(beats/bb)),old=st.secs,total=old.reduce((a,s)=>a+s.bars,0);
- if(totalBars<old.length){st.secs=[{n:'REMIX',kind:'drop',bars:totalBars}];st.cells=autoCells(st.secs,songGenre());arrangeEnsemble(st.presets.ix);try{fitCellsToPatterns()}catch(_){}}
+ if(totalBars<old.length){st.secs=[{n:'REMIX',kind:'drop',bars:totalBars}];st.cells=autoCells(st.secs,GLCTC_SONGGENRE());arrangeEnsemble(st.presets.ix);try{fitCellsToPatterns()}catch(_){}}
  else{let used=0;st.secs=old.map((s,i)=>{const bars=i===old.length-1?totalBars-used:Math.max(1,Math.min(totalBars-used-(old.length-i-1),Math.round(s.bars/total*totalBars)));used+=bars;return {...s,bars}})}
  st.loop=false;byId('gscLoop').checked=false;save();renderGrid();refreshTimeline();
 }
@@ -16161,11 +16180,11 @@ function panic(){const c=RT.c;if(!c)return;RT.voices.forEach(list=>{list.forEach
 /* =====================================================================================================
    HARMONY · follows the Song Composer (same key, same two-chords-per-bar changes) or its own progression
    ===================================================================================================== */
-function songGenre(){try{return (window.GLCTC_SONG_PACK&&GLCTC_SONG_PACK.genre)||(window.GLCTC_NEW_SONG&&GLCTC_NEW_SONG.genre)||($('gscGenre')||{}).value||'techno'}catch(e){return 'techno'}}
+function GLCTC_SONGGENRE(){try{return (window.GLCTC_SONG_PACK&&GLCTC_SONG_PACK.genre)||(window.GLCTC_NEW_SONG&&GLCTC_NEW_SONG.genre)||($('gscGenre')||{}).value||'techno'}catch(e){return 'techno'}}
 function harmony(){const P=window.GLCTC_SONG_PACK;
  if(S.harm.follow&&P&&Array.isArray(P.chords)){const sc=SCALES[P.scale]||SCALES.minor;return{follow:true,key:P.key|0,sc,scName:P.scale,seventh:!!P.seventh,reg:P.reg|0,deg:st=>(Array.isArray(P.prog)&&P.prog.length===4?(P.prog[Math.floor(Math.max(0,st)/16)%4]|0):(P.chords[(((st%16)+16)%16)<8?0:1]|0)),name:NOTE[P.key|0]+' '+String(P.scale||'minor').toUpperCase()}}
  const sc=SCALES[S.harm.scale]||SCALES.minor,pr=(PROGS[S.harm.prog]||PROGS['minor-a']).d;
- return{follow:false,key:S.harm.key|0,sc,scName:S.harm.scale,seventh:/^(house|hiphop|garage|lofi|deephouse|liquid|westcoast|eastcoast)$/.test(songGenre()),reg:0,deg:st=>pr[Math.floor(Math.max(0,st)/16)%pr.length],name:NOTE[S.harm.key|0]+' '+S.harm.scale.toUpperCase()}}
+ return{follow:false,key:S.harm.key|0,sc,scName:S.harm.scale,seventh:/^(house|hiphop|garage|lofi|deephouse|liquid|westcoast|eastcoast)$/.test(GLCTC_SONGGENRE()),reg:0,deg:st=>pr[Math.floor(Math.max(0,st)/16)%pr.length],name:NOTE[S.harm.key|0]+' '+S.harm.scale.toUpperCase()}}
 function tonesOf(H,d){const t=[semi(H.sc,d),semi(H.sc,d+2),semi(H.sc,d+4)];if(H.seventh)t.push(semi(H.sc,d+6));return t.map(x=>x+H.key)}
 const lastV=Array.from({length:NL},()=>null);
 function voicing(i,tones,center){const v=voicingClose(i,tones,center);return window.GLCTC_OPEN?GLCTC_OPEN(i,v,center):v}   /* v161 open voicings */
@@ -16191,7 +16210,7 @@ function sectionAt(step){
 /* =====================================================================================================
    PART ENGINE · what each layer plays at a given 16th
    ===================================================================================================== */
-function styleOf(L){if(L.style&&L.style!=='auto'&&RH[L.part]&&RH[L.part][L.style]!==undefined)return L.style;const gk=songGenre(),g=GSTY[gk]||{},base=g[L.part]||RSTYLE[L.part];
+function styleOf(L){if(L.style&&L.style!=='auto'&&RH[L.part]&&RH[L.part][L.style]!==undefined)return L.style;const gk=GLCTC_SONGGENRE(),g=GSTY[gk]||{},base=g[L.part]||RSTYLE[L.part];
  /* HARMONY v1: AUTO used ONE rhythm per genre (house chords always push, deep house always ballad ...) - now each song picks its own from styles that fit the genre */
  if((L.part==='chords'||L.part==='stabs')&&RH[L.part]){const fam=/^(reggae|ska)$/.test(gk)?['skank','offbeat','dub']:/^(pop|synthwave)$/.test(gk)?['pop8','push','half','ballad']:/^(ambient|meditation)$/.test(gk)?['block','ballad','half']:
    /^(dnb|jungle|oldjungle|liquid|breaks|nuskool|electro|garage|dubstep|hiphop|eastcoast|westcoast|south|ukhiphop|drill|trap|phonk|lofi)$/.test(gk)?['half','ballad','dub','garage','push','block']:['push','offbeat','stab4','dub','garage','half'];
@@ -16543,7 +16562,7 @@ function build(){
  $('ixBypass').onchange=e=>{panel.classList.toggle('bypassed',e.target.checked);if(e.target.checked&&running&&window.GLCTC_HUB)GLCTC_HUB.halt(GLCTC_HUB.mods.ix)};
  {const ps=$('ixPattern');IXPAT.forEach(([n],k)=>{const o=E('option',null,n);o.value=k;ps.append(o)});ps.value=String(S.pat|0);ps.onchange=()=>{S.pat=+ps.value|0;save()}}
  fillStacks();$('ixStack').onchange=e=>{if(loadStack(e.target.value)){renderAll();say('INSTRUMENT · '+S.stack);try{window.dispatchEvent(new Event('glctc1-presets-changed'))}catch(_){}}};
- $('ixMatch').onclick=()=>{matchSong(true)};window.addEventListener('glctc-song-pack',()=>{try{if(/^(dnb|jungle|oldjungle)$/.test(songGenre()))matchSong(false)}catch(e){}});$('ixAuto').checked=!!S.autoMatch;$('ixAuto').onchange=e=>{S.autoMatch=e.target.checked;save()};
+ $('ixMatch').onclick=()=>{matchSong(true)};window.addEventListener('glctc-song-pack',()=>{try{if(/^(dnb|jungle|oldjungle)$/.test(GLCTC_SONGGENRE()))matchSong(false)}catch(e){}});$('ixAuto').checked=!!S.autoMatch;$('ixAuto').onchange=e=>{S.autoMatch=e.target.checked;save()};
  $('ixLock').checked=!!S.lock;$('ixLock').onchange=e=>{S.lock=e.target.checked;save();say(S.lock?'DESIGN LOCKED · new songs keep it':'DESIGN UNLOCKED')};
  $('ixSaveStack').onclick=()=>{const n=(prompt('Name your instrument',S.stack&&!STK[S.stack]?S.stack:'My Instrument')||'').trim().slice(0,40);if(!n)return;const U=userStacks();U[n]={layers:clone(S.layers),master:clone(S.master)};try{localStorage.setItem(UKEY,JSON.stringify(U))}catch(e){}S.stack=n;save();fillStacks();say('SAVED · '+n);try{window.dispatchEvent(new Event('glctc1-presets-changed'))}catch(e){}};
  $('ixInit').onclick=()=>{loadStack('Init (empty)');S.layers[0].on=true;renderAll()};
@@ -16703,8 +16722,8 @@ function matchedBand(g){
  if(feature)return [feature,feature===hornFeature?'trumpet and trombone with Rhodes':'solo violin and pizzicato with low strings'];
  return MATCH[g]||MATCH[(window.GLCTC_GENRE_PARENT||{})[g]];
 }
-function paintMatch(){const e=$('ixMatchInfo');if(!e)return;const g=songGenre(),m=matchedBand(g);e.innerHTML='';const b=E('b',null,'SONG NEEDS ▸ ');e.append(b,document.createTextNode((g||'').toUpperCase()+(m?' · '+m[1]+' → "'+m[0]+'"':'')))}
-function matchSong(force){const g=songGenre(),m=matchedBand(g);if(!m)return false;if(!force&&(S.lock||!S.autoMatch))return false;loadStack(m[0]);renderAll();say('MATCHED '+g.toUpperCase()+' · '+m[0]);return true}
+function paintMatch(){const e=$('ixMatchInfo');if(!e)return;const g=GLCTC_SONGGENRE(),m=matchedBand(g);e.innerHTML='';const b=E('b',null,'SONG NEEDS ▸ ');e.append(b,document.createTextNode((g||'').toUpperCase()+(m?' · '+m[1]+' → "'+m[0]+'"':'')))}
+function matchSong(force){const g=GLCTC_SONGGENRE(),m=matchedBand(g);if(!m)return false;if(!force&&(S.lock||!S.autoMatch))return false;loadStack(m[0]);renderAll();say('MATCHED '+g.toUpperCase()+' · '+m[0]);return true}
 const meters=[];let mBar=null;
 function paintMS(){const so=anySolo();document.querySelectorAll('#ixMix .ix-st[data-i]').forEach(st=>{const L=S.layers[+st.dataset.i];st.classList.toggle('dim',!!(L.on&&(L.mute||(so&&!L.solo))))});
  const u=$('ixUnmute'),c=$('ixUnsolo');if(u)u.disabled=!S.layers.some(L=>L.mute);if(c)c.disabled=!so}
@@ -18241,16 +18260,12 @@ function apply(){if(!N)return;const t=N.c.currentTime;N.out.gain.setTargetAtTime
  const bk=curKind===2,oj=isOJ();N.hp.frequency.setTargetAtTime(bk&&oj?160:cl(S.hp,20,2000),t,.03);N.lp.frequency.setTargetAtTime(bk?(oj?3800:900):cl(S.lp,500,20000),t,.05);
  if(Math.abs(N.crunch-S.crunch)>.01){N.sh.curve=crushCurve(S.crunch);N.crunch=S.crunch}}
 function src(){const want=S.src==='user'?(BUF.user||get('brother')):get(S.src);return want}
-const BODY={funky:167,brother:185,amen:118};   /* Hz: the loudest drum tone of each built-in break */
-function keyPitch(b){try{const f0=S.src==='user'?0:BODY[S.src],H=window.GLCTC_SONG_HARM;if(!f0||!H||!Number.isFinite(+H.key))return 0;
- const hz=(window.GLCTC_TUNING&&+GLCTC_TUNING.hz)||440,m=69+12*Math.log2(f0*(GLCTC_CLOCK.bpm/b.bpm)*Math.pow(2,(S.pitch||0)/12)/hz);let best=99;
- for(const q of [0,/^(major|lydian|mixolydian)$/.test(H.scale)?4:3,7]){let d=((((+H.key+q)-m)%12)+12)%12;if(d>6)d-=12;if(Math.abs(d)<Math.abs(best))best=d}return Math.abs(best)<=3?best:0}catch(e){return 0}}
 function voice(c,b,ev,t,stepDur){const sl=b.buf.duration/b.slices;
- const r0=(GLCTC_CLOCK.bpm/b.bpm)*Math.pow(2,((S.pitch||0)+keyPitch(b))/12)*(ev.h?.5:1)*Math.pow(2,(ev.p||0)/12);
+ const r0=(GLCTC_CLOCK.bpm/b.bpm)*Math.pow(2,(S.pitch||0)/12)*(ev.h?.5:1)*Math.pow(2,(ev.p||0)/12);
  const reps=ev.r||1,each=(ev.r?stepDur/reps:stepDur*ev.n);
  for(let k=0;k<reps;k++){const st=t+k*each,s=((ev.s%b.slices)+b.slices)%b.slices,buf=ev.rv?b.rev:b.buf,off=ev.rv?Math.max(0,b.buf.duration-(s+1)*sl):s*sl;
   const src=c.createBufferSource(),g=c.createGain();src.buffer=buf;src.playbackRate.value=r0;
-  const vel=(ev.g||1)*(ev.r?(.72+.28*(k+1)/reps):1),len=Math.max(.012,ev.r||ev.rv?each-.002:Math.min(each-.002,ev.n*sl/r0));   /* a slice never runs on into the next one when it is tuned up */
+  const vel=(ev.g||1)*(ev.r?(.72+.28*(k+1)/reps):1),len=Math.max(.012,each-.002);
   g.gain.setValueAtTime(0,st);g.gain.linearRampToValueAtTime(vel,st+.0015);g.gain.setValueAtTime(vel,st+len-.004);g.gain.linearRampToValueAtTime(0,st+len);
   src.connect(g);g.connect(N.g);src.start(st,Math.min(off,buf.duration-.01));src.stop(st+len+.01);src.onended=()=>{try{g.disconnect()}catch(e){}};
   if(k===reps-1)last={g,end:st+len}}}
@@ -18282,9 +18297,9 @@ const GEN={
  oldjungle:{on:1,src:'amen',edit:'rinse',alt:'choppy',level:1.2,pitch:0,crunch:0,hp:28,lp:16000},   /* JUNGLE v1: the real amen IS the drums - full range, a little sampler grit */
  dnb:{on:1,src:'brother',edit:'rolling',alt:'rinse',level:.4,pitch:0,crunch:.3,hp:280,lp:8500},
  liquid:{on:1,src:'funky',edit:'straight',alt:'rolling',level:.3,pitch:0,crunch:.1,hp:260,lp:16000},
- eastcoast:{on:1,src:'funky',edit:'straight',alt:'choppy',level:.62,pitch:0,crunch:.5,hp:130,lp:11000},
+ eastcoast:{on:1,src:'funky',edit:'straight',alt:'choppy',level:.62,pitch:0,crunch:.5,hp:40,lp:11000},
  hiphop:{on:1,src:'funky',edit:'straight',alt:'straight',level:.5,pitch:0,crunch:.45,hp:130,lp:10000},
- lofi:{on:1,src:'funky',edit:'straight',alt:'halftime',level:.5,pitch:-1,crunch:.6,hp:130,lp:6000},
+ lofi:{on:1,src:'funky',edit:'straight',alt:'halftime',level:.5,pitch:-1,crunch:.6,hp:60,lp:6000},
  ukhiphop:{on:1,src:'brother',edit:'choppy',alt:'rolling',level:.4,pitch:0,crunch:.4,hp:300,lp:14000}
 };
 function forGenre(g){if(!S.auto)return;const G=false?{on:1,src:'brother',edit:'rolling',alt:'straight',level:1,pitch:0,crunch:.15,hp:250,lp:8000}:GEN[g];   /* v198 jump up: the Amen rolls under the measured kick / snare, its low end removed (the record's mids never gap) */if(!G){S.on=false}else{const keepUser=S.src==='user'&&BUF.user&&G.src==='brother';Object.assign(S,G,{on:!!G.on});if(keepUser)S.src='user';
@@ -18345,7 +18360,7 @@ const css=document.createElement('style');css.id='brkCss';css.textContent=`
 document.head.append(css);
 (function tryBuild(n){if(build())return;if(n<40)setTimeout(()=>tryBuild(n+1),500)})(0);
 setTimeout(()=>{if(S.on)get(S.src==='user'?'brother':S.src)},3000);
-window.GLCTC_BREAK={_n:()=>N,keyPitch,step,rewind,forGenre,state:()=>S,set:o=>{Object.assign(S,o);save();apply();paint()},ready:()=>!!src(),get,PROG:Object.keys(PROG)};
+window.GLCTC_BREAK={_n:()=>N,step,rewind,forGenre,state:()=>S,set:o=>{Object.assign(S,o);save();apply();paint()},ready:()=>!!src(),get,PROG:Object.keys(PROG)};
 })();
 </script>
 <script id="glctc1-v111-keys-layout">
@@ -19184,13 +19199,13 @@ function riserV(c,t0,t1,root,type,bpm){if(t1-t0<.4)return;if(type==='noise+tone'
   else{g.gain.exponentialRampToValueAtTime(top,t1-.02)}g.gain.setValueAtTime(type==='pulse'?.0001:top,t1-.02);g.gain.linearRampToValueAtTime(0,t1);
   s.connect(f);f.connect(g);g.connect(d);s.start(t0,Math.random()*2);s.stop(t1+.05);return}
  if(type==='tone'){const o=c.createOscillator(),o2=c.createOscillator(),lp=c.createBiquadFilter(),g=c.createGain();o.type='sawtooth';o2.type='sawtooth';const f0=Math.max(80,root||110);
-  o.frequency.setValueAtTime(f0,t0);o.frequency.exponentialRampToValueAtTime(f0*8,t1);o2.frequency.setValueAtTime(f0*1.004,t0);o2.frequency.exponentialRampToValueAtTime(f0*8.032,t1);
+  o.frequency.setValueAtTime(f0,t0);o.frequency.exponentialRampToValueAtTime(f0*8,t1);const dq=GLCTC_RAWSOUND()?1.01:1.004;o2.frequency.setValueAtTime(f0*dq,t0);o2.frequency.exponentialRampToValueAtTime(f0*(dq>1.005?8.1:8.032),t1);
   lp.type='lowpass';lp.frequency.setValueAtTime(500,t0);lp.frequency.exponentialRampToValueAtTime(8000,t1);g.gain.setValueAtTime(.0001,t0);g.gain.exponentialRampToValueAtTime(.06,t1-.02);g.gain.linearRampToValueAtTime(0,t1);
   o.connect(lp);o2.connect(lp);lp.connect(g);g.connect(d);o.start(t0);o2.start(t0);o.stop(t1+.05);o2.stop(t1+.05);return}
  if(type==='swell'){const f0=Math.max(110,(root||110)*2);[1,1.4983,2].forEach((m,i)=>{const o=c.createOscillator(),g=c.createGain(),v=c.createOscillator(),vg=c.createGain();o.type=i===2?'sine':'triangle';
   o.frequency.setValueAtTime(f0*m,t0);o.frequency.exponentialRampToValueAtTime(f0*m*2,t1);v.frequency.setValueAtTime(3,t0);v.frequency.linearRampToValueAtTime(9,t1);vg.gain.value=f0*m*.012;v.connect(vg);vg.connect(o.frequency);
   g.gain.setValueAtTime(.0001,t0);g.gain.exponentialRampToValueAtTime(.035,t1-.02);g.gain.linearRampToValueAtTime(0,t1);o.connect(g);g.connect(d);o.start(t0);v.start(t0);o.stop(t1+.05);v.stop(t1+.05)})}}
-function downTone(c,t0,len){const rt=rootHz();let lo=rt;while(lo>=74)lo/=2;while(lo<37)lo*=2;const o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.setValueAtTime(lo*16,t0);o.frequency.exponentialRampToValueAtTime(lo,t0+len);
+function downTone(c,t0,len){const rt=rootHz();let lo=rt;while(lo>=74)lo/=2;while(lo<37)lo*=2;const o=c.createOscillator(),g=c.createGain();o.type='sine';const rs=GLCTC_RAWSOUND();o.frequency.setValueAtTime(rs?900:lo*16,t0);o.frequency.exponentialRampToValueAtTime(rs?55:lo,t0+len);
  g.gain.setValueAtTime(.06,t0);g.gain.exponentialRampToValueAtTime(.0001,t0+len);o.connect(g);g.connect(dest(c));o.start(t0);o.stop(t0+len+.05)}
 const hit=(i,v,t)=>{try{if(window.__glctcMachine&&i<=2&&window.GLCTC_DIVINE09_INPUT){GLCTC_DIVINE09_INPUT.trigger(i,v,t);return}window.GLCTC_80LA8_INPUT&&GLCTC_80LA8_INPUT.trigger(i,v,t)}catch(e){}};   /* v132: fills play on the genre's drum machine */
 const hat=(i,v,t)=>{try{window.GLCTC_DIVINE09_INPUT&&GLCTC_DIVINE09_INPUT.trigger(i,v,t)}catch(e){}};
@@ -23538,7 +23553,7 @@ const HIT={
   const n=noiseSrc(c),bp=c.createBiquadFilter(),e=c.createGain();bp.type='bandpass';bp.frequency.value=Math.min(9000,f*7);bp.Q.value=.7;e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(.16,t+.9);e.gain.setTargetAtTime(0,t+.9,2.2);n.connect(bp);bp.connect(e);e.connect(V.g);n.start(t);n.stop(t+12);V.srcs.push(n)},
  tamtam(V,f,t){const c=V.c;[[1,.26],[1.19,.2],[1.43,.17],[1.71,.14],[2.06,.12],[2.47,.09],[2.96,.07],[3.55,.05],[4.26,.035]].forEach(([r,a],k)=>partial(V,f*r,a,1.2+k*.35,18-k,t,'sine',.15+k*.08));
   const n=noiseSrc(c),lp=c.createBiquadFilter(),e=c.createGain();lp.type='lowpass';lp.frequency.value=900;lp.Q.value=.7;e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(.2,t+2.6);e.gain.setTargetAtTime(0,t+2.6,4);n.connect(lp);lp.connect(e);e.connect(V.g);n.start(t);n.stop(t+18);V.srcs.push(n);
-  let sf=f;while(sf>76)sf/=2;while(sf<38)sf*=2;const th=osc(c,'sine',sf),te=c.createGain();te.gain.setValueAtTime(.35,t);   /* IN KEY: the gong's low thump is the played note (it was held at 32 Hz) */te.gain.setTargetAtTime(0,t,.35);th.connect(te);te.connect(V.g);th.start(t);th.stop(t+2);V.srcs.push(th)},
+  let sf=f;if(GLCTC_RAWSOUND())sf=Math.max(32,f*.5);else{while(sf>76)sf/=2;while(sf<38)sf*=2}const th=osc(c,'sine',sf),te=c.createGain();te.gain.setValueAtTime(.35,t);   /* IN KEY: the gong's low thump is the played note (it was held at 32 Hz) */te.gain.setTargetAtTime(0,t,.35);th.connect(te);te.connect(V.g);th.start(t);th.stop(t+2);V.srcs.push(th)},
  planetgong(V,f,t){[[1,.42,16,.25],[2,.16,11,.3],[2.76,.08,7,.4],[4.2,.04,4,.5],[5.4,.02,2.5,.6]].forEach(([r,a,d,b])=>partial(V,f*r,a,.35,d,t,'sine',b));
   const c=V.c,th=osc(c,'sine',f),te=c.createGain();te.gain.setValueAtTime(.25,t);te.gain.setTargetAtTime(0,t,.2);th.connect(te);te.connect(V.g);th.start(t);th.stop(t+1.5);V.srcs.push(th)},
  nipplegong(V,f,t){[[1,.5,7],[2,.18,4.5],[3,.07,2.6],[4.2,.03,1.4]].forEach(([r,a,d])=>partial(V,f*r,a,.006,d,t,'sine',r===1?.35:0));
@@ -23654,7 +23669,7 @@ const DRONE={
 /* v5: play any sound - hits ring out, drones hold until released. sid = whose level / sends / ADSR to use */
 let vid=0;
 function playSnd(inst,m,vel=1,when,sid){const G=graph();if(!G)return null;const I=INST[inst]||INST.bowl,E=sndOf(sid||inst),t=Math.max(G.c.currentTime+.005,when||0);if(!I.noPitch)m=snap(m);
- const V=voice({inst,rev:E.rev,echo:E.echo},E.lvl*vel,t,sid||inst);V.inst=inst;V.m0=I.noPitch?null:m;
+ const V=voice({inst,rev:E.rev,echo:E.echo},E.lvl*vel,t,sid||inst);V.inst=inst;V.m0=I.noPitch||GLCTC_RAWSOUND()?null:m;
  if(I.kind==='drone'){let beat=7.83;try{const C=chakras()[chakraIdx()];beat=C&&C.beat||7.83}catch(e){}(DRONE[inst]||DRONE.mono)(V,mtof(m),t,beat);V.drone=1;V.id='V'+(++vid);G.drones.set(V.id,V);return V}
  (HIT[inst==='chimes'?'chime':inst]||HIT.bowl)(V,mtof(m),t);G.voices.push(V);while(G.voices.length>40){const o=G.voices.shift();releaseV(o)}
  setTimeout(()=>{const k=G.voices.indexOf(V);if(k>=0)G.voices.splice(k,1);try{V.out.disconnect()}catch(e){}},Math.max(800,(V.end-G.c.currentTime+1.5)*1000));return V}
@@ -23717,7 +23732,7 @@ function arpKey(k,src,vel,km,Pov){const lk=S.arp.latch?'L'+k:src;
  if(!S.arp.latch)arpStop(src);keyUp(src);
  arpBegin(lk,k,km,vel,Pov||arpPat(km.inst),null);if(!Pov)lastArp={k,inst:km.inst};renderArpSteps();return true}
 /* IN KEY: 0 2 4 in a song part always counts from the song's root (the one nearest the lit key), so every part builds the same chord */
-function songKm(km){if(!km||(INST[km.inst]||{}).noPitch)return km;const r=pc(km.m-S.root);return{...km,m:km.m-(r>6?r-12:r)}}
+function songKm(km){if(!km||(INST[km.inst]||{}).noPitch||GLCTC_RAWSOUND())return km;const r=pc(km.m-S.root);return{...km,m:km.m-(r>6?r-12:r)}}
 function arpBegin(id,k,km,vel,P,startBeat){const G=graph();if(!G)return;const song=P.part!=null;if(song)km=songKm(km);const rate=song?P.r:arpRate(P),b=beatNow(),steps=arpParse(P.s);
  const org=song?songOrigin():0;let g=org+Math.floor((b-org)/rate)*rate;if(b-g>.06)g+=rate;if(startBeat!=null&&startBeat>b-.01)g=startBeat;
  /* song parts join in phase with the composer / song: the loop behaves as if it had been running since the section began */
@@ -23731,7 +23746,7 @@ function arpStopAll(){[...AR.keys()].forEach(arpStop)}
 /* IN KEY: in a composed song the genre parts follow the song's chords (two per bar, like the bass, keys and lead). Notes that are held
    or ring across the chord change (gongs, bells, bowls, pads) take a note both chords share. */
 const RINGS=/gong|tamtam|bowl|bells|chime|tingsha|energy|fork|koshi|rainstick/;
-function chordDeg(a,st,d){try{const P=window.GLCTC_SONG_PACK;if(!(a.follow||SG.gen||SG.med)||!P||!Array.isArray(P.chords)||pc((P.key|0)-S.root))return d;
+function chordDeg(a,st,d){try{const P=window.GLCTC_SONG_PACK;if(!(a.follow||SG.gen||SG.med)||GLCTC_RAWSOUND()||!P||!Array.isArray(P.chords)||pc((P.key|0)-S.root))return d;
  const N=pcs().length,md=x=>((x%N)+N)%N,fo=x=>{x=md(x);return x>N/2?x-N:x},h=((((a.next*4+.2)%16)+16)%16)<8?0:1,A=P.chords[h]|0,B=P.chords[1-h]|0;
  if(A===B||!(RINGS.test(a.km.inst)||st.len*a.rate*a.P.g>1.6))return d+fo(A);
  const T=x=>[x,x+2,x+4].map(md),ta=T(A),tb=T(B);let com=ta.filter(x=>tb.includes(x));if(!com.length)com=[...ta,md(A+6)].filter(x=>[...tb,md(B+6)].includes(x));if(!com.length)return d;
@@ -23909,7 +23924,7 @@ const GSETS={
 function GFAM(g){g=String(g||'').toLowerCase();if(/hardstyle|hardcore|hardhouse|gabber/.test(g))return'hard';if(/reggae|ska|roots|dub(?!step)|dancehall/.test(g))return'roots';if(/trap|drill|phonk/.test(g))return'trap';
  if(/westcoast|eastcoast|hiphop|hip|boom|lofi|rap|grime/.test(g))return'hip';if(/jungle|dnb|drum|liquid|neuro|jump/.test(g))return'dnb';if(/break|nuskool|bigbeat/.test(g))return'breaks';
  if(/house|garage|amapiano|disco|funk/.test(g))return'house';if(/techno|psy|trance|electro|dubstep|industrial|minimal/.test(g))return'techno';return'pop'}
-function genreApply(set,letter,startBeat){set.parts.forEach((p,i)=>{const id='G:'+i,want=p.sc.includes(letter);if(want){if(!AR.has(id)){const k0=partKm(p),rt=keyMap().find(x=>x.inst===p.i),km=k0&&{...k0,m:rt?rt.m:k0.m};   /* IN KEY: 0 2 4 is always counted from the song's root */ if(km)arpBegin(id,km.k,km,1,{n:p.n,s:p.s,r:p.r,g:p.g,v:p.v,part:100+i,pn:p.pn!=null?p.pn:(i===0?(SEAT[p.i]||0)*.4:(i%2?1:-1)*Math.max(.3,Math.abs(SEAT[p.i]||0)))},startBeat)}}else arpStop(id)})}
+function genreApply(set,letter,startBeat){set.parts.forEach((p,i)=>{const id='G:'+i,want=p.sc.includes(letter);if(want){if(!AR.has(id)){const k0=partKm(p),rt=keyMap().find(x=>x.inst===p.i),km=k0&&{...k0,m:rt&&!GLCTC_RAWSOUND()?rt.m:k0.m};   /* IN KEY: 0 2 4 is always counted from the song's root */ if(km)arpBegin(id,km.k,km,1,{n:p.n,s:p.s,r:p.r,g:p.g,v:p.v,part:100+i,pn:p.pn!=null?p.pn:(i===0?(SEAT[p.i]||0)*.4:(i%2?1:-1)*Math.max(.3,Math.abs(SEAT[p.i]||0)))},startBeat)}}else arpStop(id)})}
 function genreStop(){if(!SG.gen&&!SG.genL)return;SG.gen=null;SG.genL=null;songStopTag('G:')}
 function songChain(){if(!window.GLCTC_CHAIN_ADDSET){if(UI&&UI.songInfo)UI.songInfo.textContent='CHAIN is not available here';return}
  const ids=[...SONGKEYS().keys()].map(k=>'hbk'+k);const n=GLCTC_CHAIN_ADDSET(ids);if(UI&&UI.songInfo)UI.songInfo.textContent=n?`chained: hold any lit key and all ${ids.length} parts play together (⛓ CHAIN in the top bar edits or clears it)`:'could not chain the keys';paintSong()}

@@ -23549,6 +23549,10 @@ const PR={lc:[20,300],lsf:[30,400],b1f:[40,2000],b2f:[200,8000],b3f:[1000,16000]
 function eqIdx(){try{return GLCTC_FX.chainOf('master').findIndex(f=>f&&f.type==='meq'&&f.on!==false)}catch(e){return -1}}
 function eqUnit(){let i=eqIdx();if(i<0){try{const ch=GLCTC_FX.chainOf('master');const k=ch.findIndex(f=>f&&f.type==='hapiout');i=GLCTC_FX.add('master','meq');if(k>=0&&i>k){const u=ch.splice(i,1)[0];ch.splice(k,0,u);i=k;GLCTC_FX.rebuild('master')}}catch(e){return null}}
  const f=GLCTC_FX.chainOf('master')[i];return f?{i,f}:null}
+/* RESET: every band back on its factory frequency, width and 0 dB, both cuts off. A MATCH that is still listening is dropped and this song is not matched
+   again by itself, so the EQ stays reset until MATCH is pressed or a new song starts. FLAT only levels the gains and leaves the dots where they are. */
+const EQ0={lc:20,lsf:80,lsg:0,b1f:250,b1g:0,b1q:.9,b2f:1200,b2g:0,b2q:.9,b3f:4500,b3g:0,b3q:.9,hsf:11000,hsg:0,hc:22000};
+function eqReset(){const u=eqUnit();if(!u)return false;clearTimeout(autoT);if(matching){clearInterval(matching);matching=null}u.f._matched=true;eqSet(Object.assign({},EQ0));return true}
 function eqSet(p){const u=eqUnit();if(!u)return;GLCTC_FX.set('master',u.i,p)}
 function ctx(){try{const b=GLCTC_WSBUSFULL('bl');return b?b.c:null}catch(e){return null}}
 let EQA=null;
@@ -23557,7 +23561,7 @@ function eqTap(){const c=ctx();if(!c)return null;if(EQA&&EQA.c===c)return EQA;co
  const sk=c.createGain();sk.gain.value=0;a.connect(sk);sk.connect(c.destination);EQA={c,a,buf:new Float32Array(a.frequencyBinCount)};return EQA}
 function bandEnergy(T){T.a.getFloatFrequencyData(T.buf);const hz=T.c.sampleRate/T.a.fftSize;return SIG_B.map(([lo,hi])=>{let e=0;for(let k=Math.floor(lo/hz);k<Math.ceil(hi/hz)&&k<T.buf.length;k++)e+=Math.pow(10,T.buf[k]/10);return e})}
 /* MATCH: listen to the full sections for ~8 s, compare with the signature, move the EQ half way (max +-3 dB a move, +-6 in all) */
-let matching=null;
+let matching=null,autoT=0;
 function match(done){const T=eqTap();if(!T){done&&done('Press play first.');return}if(matching)return;const acc=SIG0.map(()=>0);let n=0,t0=performance.now();
  matching=setInterval(()=>{const st=(($('gscStatus')||{}).textContent||'').toUpperCase();const m=st.match(/SECTION\s*\d+\s*\/\s*\d+\s*·\s*([^·]+)/);
   const full=!m||!/INTRO|BUILD|BREAK|OUTRO|RISE|PRE|FILL|DOWN|BRIDGE|TEASE|LIFT|OUT/.test(m[1]);
@@ -23573,7 +23577,7 @@ let autoOn=true;try{autoOn=localStorage.getItem('glctc1.meq.auto')!=='0'}catch(e
 setInterval(()=>{try{if(!autoOn||matching)return;const u=(()=>{const i=eqIdx();return i>=0?GLCTC_FX.chainOf('master')[i]:null})();if(!u)return;
  const st=(($('gscStatus')||{}).textContent||'').toUpperCase();const m=st.match(/SECTION\s*\d+\s*\/\s*\d+\s*·\s*([^·]+)/);if(!m)return;
  if(u._matched)return;if(/INTRO|BUILD|BREAK|OUTRO|RISE|PRE|FILL|DOWN|BRIDGE|TEASE|LIFT|OUT/.test(m[1]))return;
- u._matched=true;setTimeout(()=>match(),4000)}catch(e){}},500);
+ u._matched=true;autoT=setTimeout(()=>match(),4000)}catch(e){}},500);
 
 let eqWin=null;
 function openEq(){if(eqWin){eqWin.close()}
@@ -23582,9 +23586,10 @@ function openEq(){if(eqWin){eqWin.close()}
  const bm=E('button',{class:'gstg-btn big on',type:'button',text:'🎯 MATCH SIGNATURE'});bm.onclick=()=>{msg.textContent='Listening to the drop…';match(t=>msg.textContent=t)};
  const ba=E('button',{class:'gstg-btn big',type:'button'});const pa=()=>{ba.textContent=autoOn?'AUTO MATCH EVERY SONG: ON':'AUTO MATCH EVERY SONG: OFF';ba.classList.toggle('on',autoOn)};pa();ba.onclick=()=>{autoOn=!autoOn;try{localStorage.setItem('glctc1.meq.auto',autoOn?'1':'0')}catch(e){}pa()};
  const bf=E('button',{class:'gstg-btn big',type:'button',text:'⟲ FLAT'});bf.onclick=()=>eqSet({lc:20,lsg:0,b1g:0,b2g:0,b3g:0,hsg:0,hc:22000});
+ const br=E('button',{class:'gstg-btn big gstg-reset',type:'button',text:'↺ RESET',title:'Every band back to its starting frequency, width and 0 dB'});br.onclick=()=>{msg.textContent=eqReset()?'EQ reset.':'Start the audio (press play) to load the master EQ.';sel=2};
  const bx=E('button',{class:'gstg-btn big',type:'button',text:'✕ CLOSE'});
  const legend=E('div',{class:'meq-legend'});legend.innerHTML='<span><i style="background:#4fd8ff"></i>your master now</span><span><i style="background:#ffffff55"></i>peaks</span><span><i style="background:#ffd36a;opacity:.8"></i>target curve for this genre</span><span><i style="background:#fff"></i>EQ curve</span><span>Drag a dot: left/right = frequency, up/down = gain · scroll or pinch = width · double-tap = reset band</span>';
- const win=E('div',{class:'gstg-win'},E('h2',{text:'MASTER EQ · FULL SPECTRUM'}),E('div',{class:'sub',text:'The last tone shaping before the limiter. Watch the blue spectrum against the gold signature curve, then drag the dots, or press MATCH.'}),wrap,legend,bandsEl,E('div',{class:'gstg-actions'},bm,ba,bf,bx,msg));
+ const win=E('div',{class:'gstg-win'},E('h2',{text:'MASTER EQ · FULL SPECTRUM'}),E('div',{class:'sub',text:'The last tone shaping before the limiter. Watch the blue spectrum against the gold signature curve, then drag the dots, or press MATCH.'}),wrap,legend,bandsEl,E('div',{class:'gstg-actions'},bm,ba,bf,br,bx,msg));
  const ov=E('div',{class:'gstg-ov'},win);ov.onclick=e=>{if(e.target===ov)close()};document.body.append(ov);
  if(!eqUnit())msg.textContent='Start the audio (press play) to load the master EQ.';
  const g2=cv.getContext('2d');let raf=0,W=0,H=0,dpr=1;const sm=new Float32Array(600),pkh=new Float32Array(600);sm.fill(-140);pkh.fill(-140);
@@ -23629,7 +23634,7 @@ function openEq(){if(eqWin){eqWin.close()}
  cv.ondblclick=e=>{const u=eqUnit();if(!u)return;const {x,y}=xy(e);const i=hit(x,y,u.f.p);if(i<0)return;const B=BANDS[i],o={};if(B.g)o[B.g]=0;if(B.k==='lc')o.lc=20;if(B.k==='hc')o.hc=22000;eqSet(o)};
  function close(){cancelAnimationFrame(raf);ro.disconnect();ov.remove();eqWin=null;try{GLCTC_FX.render&&GLCTC_FX.render()}catch(e){}}bx.onclick=close;
  eqWin={close}}
-window.GLCTC_MASTEREQ={open:openEq,match,signature:()=>({bands:SIG_B,db:sigFor()})};
+window.GLCTC_MASTEREQ={open:openEq,match,reset:eqReset,signature:()=>({bands:SIG_B,db:sigFor()})};
 window.GLCTC_GAINSTAGE.open=openStage;
 
 /* ---------------------------------------------------------------- buttons in the composer */
@@ -25241,7 +25246,7 @@ window.GLCTC_PROLL={rolls:()=>done,roll};
 /* the two big PLAYs that were gold and red wear PLAY's green too, so gold / red only ever mean solo / reset */
 :is(#playBtn,.k37-btn.go):not(#_):not(#_):not(#_){background:linear-gradient(#5dff9e,#12a850)!important;color:#02240f!important;border-color:#c8ffe0!important;box-shadow:0 0 12px #3dff9a80,inset 0 1px 0 #ffffff80!important;text-shadow:none!important}
 #playBtn:not(#_):not(#_) span{color:inherit!important}
-.mod-reset:not(#_):not(#_):not(#_){background:linear-gradient(#ff5a76,#d01d40)!important;color:#fff!important;border-color:#ff9aac!important;box-shadow:0 0 12px #ff456899,inset 0 1px 0 #ffffff59!important;text-shadow:none!important;filter:none!important;opacity:1!important}
+:is(.mod-reset,.gstg-reset):not(#_):not(#_):not(#_){background:linear-gradient(#ff5a76,#d01d40)!important;color:#fff!important;border-color:#ff9aac!important;box-shadow:0 0 12px #ff456899,inset 0 1px 0 #ffffff59!important;text-shadow:none!important;filter:none!important;opacity:1!important}
 :is(.ms-s,.cn-b.solo,.qmx-pad.solo,.cn-live-pad.solo,.gsc-s,.rx-s,.lp-solo,#lpUnsoloAll,#lpPads .s,#ixMix .s,#ixUnsolo,#wsPanel button.solo,#pad64Panel button.solo,.trk-ms[title="Solo"]):not(#_):not(#_):not(#_){
  background:linear-gradient(#3a3008,#1b1603)!important;color:#ffdf4d!important;border-color:#ffd21e!important;box-shadow:inset 0 1px 0 #ffffff1f!important;text-shadow:none!important}
 :is(.ms-s,.cn-b.solo,.qmx-pad.solo,.cn-live-pad.solo,.gsc-s,.rx-s,.lp-solo,#lpPads .s,#ixMix .s,#wsPanel button.solo,#pad64Panel button.solo,.trk-ms[title="Solo"]):is(.on,.active):not(#_):not(#_):not(#_){

@@ -14,6 +14,19 @@
      · menus, dialogs and messages open in the window that is being used
    With nothing popped out every one of these is a straight call to the browser.
    ========================================================================================================================= */
+/* ECO v2: one shared flag. on = CPU mode is ECO · nap = nothing is playing and nobody is touching the studio, so it rests · at = last touch / key / scroll */
+/* ECO v3 · SLOWER DEVICES START IN ECO. Until somebody picks a CPU mode, the studio times a few ms of filter maths (what the sound
+   engine spends its life on, and it can only use one core) on the first three visits and keeps the best result. AUTO needs about 5 ms or
+   better. A choice made in the CPU menu always wins and ends this. cpuAuto = why ECO was picked: speed = this test, drop = real dropouts. */
+window.GLCTC_ECO={on:false,nap:false,at:0,fresh:false,LIMIT:5.2,mine:function(k){return /^glctc1\.cpu(Mode|Auto|Speed)$/.test(k)}};
+(function(E){try{var S=localStorage,saved=S.getItem('glctc1.cpuMode'),by=S.getItem('glctc1.cpuAuto');
+ function run(){var n=1,a=0,b=0,c=0,d=0,s=0,t=performance.now();for(var i=0;i<9e5;i++){n=Math.imul(n,1664525)+1013904223|0;var x=n*4.6e-10,y=.2*x+.4*a+.2*b-.3*c-.1*d;b=a;a=x;d=c;c=y;s+=y*y}t=performance.now()-t;return s>=0?t:0}
+ if(!saved||by==='speed'){var m=(S.getItem('glctc1.cpuSpeed')||'').split('|'),best=+m[0]||1e3,v=+m[1]||0;
+  if(v<3){var t0=performance.now();for(var k=0;k<8;k++){var r=run();if(r>.5&&r<best)best=r;if((k>2&&best<E.LIMIT*.6)||performance.now()-t0>200)break}S.setItem('glctc1.cpuSpeed',best.toFixed(2)+'|'+(v+1))}
+  var slow=(best>E.LIMIT&&best<1e3)||(navigator.deviceMemory||8)<=2||((navigator.hardwareConcurrency||8)<=2&&best>E.LIMIT*.6&&best<1e3);   /* 1000 = the browser hides its clock: no verdict */
+  if(slow&&!saved){S.setItem('glctc1.cpuMode','eco');S.setItem('glctc1.cpuAuto','speed');E.fresh=true}
+  else if(!slow&&saved){S.removeItem('glctc1.cpuMode');S.removeItem('glctc1.cpuAuto')}}
+ E.on=S.getItem('glctc1.cpuMode')==='eco'}catch(e){}})(window.GLCTC_ECO);
 window.GLCTC_POP=(()=>{'use strict';
 const W=window,D=document,P=[],now=()=>performance.now(),ETP=EventTarget.prototype,bump=e=>{try{(W.reportError||console.error).call(W,e)}catch(_){}};
 let act=null,evw=null,testHidden=null;   /* the window in use, and the window the last pointer event came from (null = this one) */
@@ -48,7 +61,11 @@ W.cancelAnimationFrame=i=>{if(i>1e9)Q.delete(i);else caf(i)};
 /* --- timers: browsers slow a covered window down to one tick a second; a pop-out that can be seen keeps them on time --- */
 const st=W.setTimeout.bind(W),ct=W.clearTimeout.bind(W),si=W.setInterval.bind(W),ci=W.clearInterval.bind(W),TO=new Map(),IV=new Map();let tid=2e9;
 W.setTimeout=(f,ms,...a)=>{const p=P.length&&typeof f==='function'&&covered()&&P.find(seen);if(!p)return st(f,ms,...a);const id=++tid,r={p,due:now()+(+ms||0),run(){if(TO.delete(id))f.apply(W,a)}};r.h=p.w.setTimeout(r.run,ms);TO.set(id,r);return id};
-W.setInterval=(f,ms,...a)=>{if(typeof f!=='function')return si(f,ms,...a);const r={ms:Math.max(4,+ms||0),last:now(),run:()=>f.apply(W,a)};const id=si(()=>{if(P.length&&covered()){const n=now();if(n-r.last<r.ms*.5)return;r.last=n}f.apply(W,a)},ms);IV.set(id,r);return id};
+/* ECO v2: screen upkeep timers (200 ms and slower) wait for the next drawn frame and run together there. Fifteen separate timers each
+   caused a redraw of their own. When no frame comes (page hidden) they run within 120 ms. Note schedulers are faster than 200 ms and are never held. */
+const E=W.GLCTC_ECO,due=new Set();let dueT=0;E.flushDue=()=>{if(dueT){ct(dueT);dueT=0}if(!due.size)return;const l=[...due];due.clear();for(const id of l){const r=IV.get(id);if(r)try{r.run()}catch(e){bump(e)}}};
+W.setInterval=(f,ms,...a)=>{if(typeof f!=='function')return si(f,ms,...a);const r={ms:Math.max(4,+ms||0),last:now(),run:()=>f.apply(W,a)};const id=si(()=>{if(E.nap&&r.ms<1000){const n=now();if(n-(r.nl||0)<990)return;r.nl=n}   /* at rest: once a second */
+  if(P.length&&covered()){const n=now();if(n-r.last<r.ms*.5)return;r.last=n}else if(E.on&&!P.length&&r.ms>=200){due.add(id);if(!dueT)dueT=st(E.flushDue,120);return}f.apply(W,a)},ms);IV.set(id,r);return id};
 W.clearTimeout=W.clearInterval=id=>{const r=TO.get(id);if(r){TO.delete(id);try{r.p?r.p.w.clearTimeout(r.h):ct(r.h)}catch(e){}return}if(IV.delete(id))ci(id);else ct(id)};
 const boost=p=>{if(!covered()||P.find(seen)!==p)return;const n=now();for(const r of [...IV.values()])if(n-r.last>=r.ms*.9){r.last=n;try{r.run()}catch(e){bump(e)}}},home=p=>{for(const r of TO.values())if(r.p===p){try{p.w.clearTimeout(r.h)}catch(e){}r.p=null;r.h=st(r.run,Math.max(0,r.due-now()))}};
 /* --- "is it on screen" and size sensors --- */
@@ -114,7 +131,7 @@ return{list:P,join,leave,follow,live,use,active:A,nat:{setInterval:si,clearInter
    2 · STOP MEANS STOP. Every note / hit / one-shot that is scheduled or still ringing is cut (8 ms fade) when the song or
        the transport stops - nothing that was queued ahead keeps playing. Long-running LFOs and loops are left alone.
    3 · LIGHTER REVERBS. Convolution reverb is the heaviest thing in the studio and there is one in almost every module.
-       Impulses are held to 1.4 s in AUTO and 0.9 s in ECO (the phone default), with a smooth fade; FULL keeps them whole.
+       Impulses are held to 1.5 s in AUTO on phones and 0.6 s in ECO, with a smooth fade; FULL keeps them whole.
    ======================================================================================================================== */
 (()=>{'use strict';
 const OFF=window.OfflineAudioContext||function(){};
@@ -129,7 +146,7 @@ try{const P=WaveShaperNode.prototype,d=Object.getOwnPropertyDescriptor(P,'curve'
 const LIVE=new Set();
 for(const S of [window.AudioScheduledSourceNode&&AudioScheduledSourceNode.prototype,window.AudioBufferSourceNode&&AudioBufferSourceNode.prototype]){   /* buffer sources have their own start() */
  try{if(!S||!Object.prototype.hasOwnProperty.call(S,'start'))continue;const st=S.start,sp=S.stop;
-  S.start=function(when,...a){const r=st.call(this,when,...a);if(rt(this.context)){this.__t0=when||0;if(this instanceof AudioBufferSourceNode&&a.length>1&&a[1]!=null)this.__t1=(when||0)+a[1];LIVE.add(this);this.addEventListener('ended',()=>LIVE.delete(this),{once:true})}return r};
+  S.start=function(when,...a){if(this.context.__ecoNap&&window.GLCTC_ECO.wake)GLCTC_ECO.wake();const r=st.call(this,when,...a);if(rt(this.context)){this.__t0=when||0;if(this instanceof AudioBufferSourceNode&&a.length>1&&a[1]!=null)this.__t1=(when||0)+a[1];LIVE.add(this);this.addEventListener('ended',()=>LIVE.delete(this),{once:true})}return r};
   if(Object.prototype.hasOwnProperty.call(S,'stop'))S.stop=function(when){this.__t1=when==null?0:when;return sp.call(this,when)}}catch(e){}}
 function killNotes(ctx){const cut=[];
  LIVE.forEach(n=>{const c=n.context;if(ctx&&c!==ctx)return;const t=c.currentTime;
@@ -141,7 +158,7 @@ function killNotes(ctx){const cut=[];
    else if(n.__t1==null||n.__t1>t+1.2)n.stop(t+.015)}catch(e){}LIVE.delete(n)});   /* ringing: long ones cut, short tails finish */
  return cut.length}
 /* 3 · reverb impulse cap */
-const IRMAX=()=>{let m='auto',t=false;try{t=matchMedia('(pointer:coarse)').matches}catch(e){}try{m=localStorage.getItem('glctc1.cpuMode')||'auto'}catch(e){}return m==='eco'?.9:m==='full'?99:t?1.5:99};   /* v214: phones in AUTO keep 1.5 s tails (was 0.9 s before v208, unlimited in v208 - too heavy) */   /* v208 STUDIO QUALITY: full reverb tails in AUTO and FULL on every device; only ECO (chosen by hand) shortens them */   /* ECO (phones) .9 s · AUTO 1.4 s · FULL untouched */
+const IRMAX=()=>{let m='auto',t=false;try{t=matchMedia('(pointer:coarse)').matches}catch(e){}try{m=localStorage.getItem('glctc1.cpuMode')||'auto'}catch(e){}return m==='eco'?.6:m==='full'?99:t?1.5:99};   /* ECO v2: .6 s (was .9 s) */   /* v214: phones in AUTO keep 1.5 s tails (was 0.9 s before v208, unlimited in v208 - too heavy) */   /* v208 STUDIO QUALITY: full reverb tails in AUTO and FULL on every device; only ECO (chosen by hand) shortens them */   /* ECO (phones) .9 s · AUTO 1.4 s · FULL untouched */
 try{const P=ConvolverNode.prototype,d=Object.getOwnPropertyDescriptor(P,'buffer'),short=new WeakMap();
  const full=()=>{try{return (window.GLCTC_PERF&&GLCTC_PERF.mode)==='full'||localStorage.getItem('glctc1.cpuMode')==='full'}catch(e){return false}};
  if(d&&d.set)Object.defineProperty(P,'buffer',{configurable:true,enumerable:d.enumerable,get(){return d.get.call(this)},set(b){
@@ -163,15 +180,15 @@ class GLim extends AudioWorkletProcessor{
   this.hx=[new Float32Array(8),new Float32Array(8)];this.hp=0;this.D=4;
   this.dl=[new Float32Array(L+4),new Float32Array(L+4)];this.dp=0;
   this.hv=new Float32Array(L+3);this.hi=new Int32Array(L+3);this.hh=0;this.ht=0;this.n=0;
-  this.box=new Float32Array(L);this.bp=0;this.sum=L;this.box.fill(1);this.r=1;this.gr=1;this.gp=1}
+  this.box=new Float32Array(L);this.bp=0;this.sum=L;this.box.fill(1);this.r=1;this.gr=1;this.gp=1;this.lite=false;this.port.onmessage=e=>{if(e.data&&e.data.lite!=null)this.lite=!!e.data.lite}}   /* ECO v2: lite = plain peak detection with a little more headroom instead of 4x oversampling */
  process(ins,outs,P){const i0=ins[0],o=outs[0];if(!o||!o.length)return true;
   const a=i0&&i0[0]?i0[0]:null,b=i0&&i0[1]?i0[1]:a,N=o[0].length,L=this.L,c=P.ceiling[0],rel=Math.exp(-1/(Math.max(.01,P.release[0])*sampleRate));
   const oa=o[0],ob=o[1]||null,dA=this.dl[0],dB=this.dl[1],hv=this.hv,hi=this.hi,Q=L+3;let gmin=1;
-  const TP=this.TP,hx=this.hx[0],hy=this.hx[1],DL=L+4;
+  const TP=this.TP,hx=this.hx[0],hy=this.hx[1],DL=L+4,NF=this.lite?0:3,ct=this.lite?c*.92:c;
   for(let k=0;k<N;k++){const x=a?a[k]:0,y=b?b[k]:0,hp=this.hp;hx[hp]=x;hy[hp]=y;this.hp=(hp+1)&7;
    let pk=Math.max(Math.abs(hx[(hp+5)&7]),Math.abs(hy[(hp+5)&7]));
-   for(let f=0;f<3;f++){const h=TP[f];let sa=0,sb=0;for(let j=0;j<8;j++){const q=(hp+1+j)&7;sa+=hx[q]*h[j];sb+=hy[q]*h[j]}const m=Math.max(Math.abs(sa),Math.abs(sb));if(m>pk)pk=m}
-   const need=pk>c?c/pk:1,n=this.n++;
+   for(let f=0;f<NF;f++){const h=TP[f];let sa=0,sb=0;for(let j=0;j<8;j++){const q=(hp+1+j)&7;sa+=hx[q]*h[j];sb+=hy[q]*h[j]}const m=Math.max(Math.abs(sa),Math.abs(sb));if(m>pk)pk=m}
+   const need=pk>ct?ct/pk:1,n=this.n++;
    while(this.ht!==this.hh){const j=(this.ht-1+Q)%Q;if(hv[j]>=need)this.ht=j;else break}
    hv[this.ht]=need;hi[this.ht]=n;this.ht=(this.ht+1)%Q;
    while(hi[this.hh]<n-L)this.hh=(this.hh+1)%Q;
@@ -202,7 +219,7 @@ window.GLCTC_STUDIO_LIMIT=function(c){if(!c||!c._post||!c._final||!c._sat||c._wl
  GLCTC_WORKLETS(c).then(ok=>{if(!ok||c._wlim||c.state==='closed')return;try{
   const w=new AudioWorkletNode(c,'glctc-limiter',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2]});
   w.parameters.get('ceiling').value=Math.pow(10,-1/20);w.parameters.get('release').value=.09;
-  w.port.onmessage=e=>{c._wlimGR=e.data};
+  w.port.onmessage=e=>{c._wlimGR=e.data};const lite=()=>{try{w.port.postMessage({lite:!!(window.GLCTC_ECO&&GLCTC_ECO.on&&window.__glctcQ&&__glctcQ()>=3)})}catch(e){}};lite();window.addEventListener('glctc-cpu-change',lite);   /* exports switch back to the full limiter */
   /* v214 TRUE-PEAK SAFE: the master volume sits after the limiter, so the ceiling follows it - the file / speaker never
      sees more than about -1 dB true peak (exports measured +0.5 dB over before, which distorts on phones and in MP3s) */
   const cp=w.parameters.get('ceiling');let lastV=-1;const follow=()=>{if(c.state==='closed')return;try{const v=c._vol?Math.max(.05,c._vol.gain.value):1;if(Math.abs(v-lastV)>.002){lastV=v;cp.setTargetAtTime(Math.min(.95,.9/v),c.currentTime,.05)}}catch(e){}setTimeout(follow,200)};follow();
@@ -213,7 +230,7 @@ window.GLCTC_STUDIO_LIMIT=function(c){if(!c||!c._post||!c._final||!c._sat||c._wl
   const eq=(type,f,q)=>{const b=c.createBiquadFilter();b.type=type;b.frequency.value=f;if(q)b.Q.value=q;b.gain.value=0;return b};
   const T=[eq('lowshelf',60),eq('peaking',130,.8),eq('peaking',3500,.7),eq('highshelf',9000)];
   {const src=c._ofxN?c._ofxN.out:c._post;try{src.disconnect(c._flim)}catch(e){}src.connect(T[0])}   /* WIRE v1: one-touch FX (if built) stay in the path; the old limiter branch is unplugged (it was still processing, unheard) */
-  T[0].connect(T[1]);T[1].connect(T[2]);T[2].connect(T[3]);T[3].connect(w);w.connect(c._sat);c._tonal=T;try{if(c._satWS){c._satWS.oversample='none';c._satWS.disconnect();c._satWS.connect(c._vol)}}catch(e){}   /* LIFT v1: behind the true-peak limiter the clipper is a linear backstop - its 2x resampling filters only rang over the ceiling, and the 5 Hz DC filter after it pushed limited peaks back over (DC is already blocked at the master input) */
+  T[0].connect(T[1]);T[1].connect(T[2]);T[2].connect(T[3]);if(c.sampleRate<30000){const air=eq('highshelf',7000);air.gain.value=3;T[3].connect(air);air.connect(w);c._air=air}else T[3].connect(w);w.connect(c._sat);c._tonal=T;   /* ECO v2: at 24 kHz the hats lose what they had above 12 kHz - a gentle 3 dB treble lift keeps them at their place in the mix */try{if(c._satWS){c._satWS.oversample='none';c._satWS.disconnect();c._satWS.connect(c._vol)}}catch(e){}   /* LIFT v1: behind the true-peak limiter the clipper is a linear backstop - its 2x resampling filters only rang over the ceiling, and the 5 Hz DC filter after it pushed limited peaks back over (DC is already blocked at the master input) */
   const an=c.createAnalyser();an.fftSize=8192;an.smoothingTimeConstant=0;c._post.connect(an);
   const fd=new Float32Array(4096),td=new Float32Array(2048),E=[[20,60],[60,250],[250,2000],[2000,6000],[6000,20000]],LIM=[[-4,3],[-3,2],[-2,3],[-2,3]];
   let on=true;try{on=localStorage.getItem('glctc1.tonal')!=='off'}catch(e){}
@@ -232,7 +249,7 @@ window.GLCTC_STUDIO_LIMIT=function(c){if(!c||!c._post||!c._final||!c._sat||c._wl
    T.forEach((b,j)=>{if(Math.abs(b.gain.value-sm[j])>.02)b.gain.setTargetAtTime(sm[j],c.currentTime,1)})}catch(e){}};steer();
   try{c._final.disconnect(c._sat)}catch(e){}   /* the old browser-compressor path stays built but is no longer heard */
   c._wlim=w}catch(e){console.warn('GLCTC1 studio limiter',e)}})};
-window.GLCTC_ENGINE={killNotes,live:()=>LIVE.size};
+window.GLCTC_ENGINE={killNotes,live:()=>LIVE.size,busy:c=>{const t=c.currentTime;for(const n of LIVE)if(n.context===c&&((n.__t0||0)>t+.005||(n.__t1!=null&&n.__t1>t)||(n.__t1==null&&n instanceof AudioBufferSourceNode&&!n.loop&&(n.__t0||0)+(n.buffer?n.buffer.duration/Math.max(.05,n.playbackRate.value):0)>t)))return true;return false}};   /* ECO v2: busy = a note, hit or sample is queued or still sounding */
 })();
 </script>
 <script id="glctc1-v144-at">/* v144 AUDIO-CLOCK RELEASE: voices are released when the AUDIO clock has passed their end, not after a wall-clock timer -
@@ -254,11 +271,15 @@ window.GLCTC_AT=function(c,until,fn,ms){const go=()=>{let left=-1;try{left=c.sta
    browser frame callback, and follows the CPU mode: FULL = every frame, BALANCED = 30 fps, LIGHT = 25 / 20 fps.
    Measured: the page re-painted all 60,000 nodes on every frame while a song played. */
 (function(){'use strict';try{
- var raf0=window.requestAnimationFrame.bind(window),Q=new Map(),seq=0,pend=false,last=0;
- function gap(){var q=0;try{q=window.__glctcQ?window.__glctcQ():0;if(q<1&&window.GLCTC_SONG&&GLCTC_SONG.running&&GLCTC_SONG.running())q=1}catch(e){}return [0,33,40,50][q]||0}   /* a playing song draws at 30 fps at most */
- function flush(ts){pend=false;var g=gap();if(g&&ts-last<g-4){pend=true;raf0(flush);return}last=ts;var run=Q;Q=new Map();
+ var raf0=window.requestAnimationFrame.bind(window),Q=new Map(),seq=0,pend=false,last=0,E=window.GLCTC_ECO,late=0;
+ function gap(){if(E.on)return E.nap?1000:performance.now()-E.at<1500?40:100;   /* ECO v2: 25 fps while you touch it, 10 fps while it plays by itself, 1 fps at rest */var q=0;try{q=window.__glctcQ?window.__glctcQ():0;if(q<1&&window.GLCTC_SONG&&GLCTC_SONG.running&&GLCTC_SONG.running())q=1}catch(e){}return [0,33,40,50][q]||0}   /* a playing song draws at 30 fps at most */
+ /* ECO v2: wait on a timer until the next frame is due. Asking the browser for a frame and then skipping it still made it
+    process the whole page 60 times a second - by far the largest cost on a phone. */
+ function arm(){pend=true;var w=E.on?gap()-(performance.now()-last)-8:0;if(w>10)late=setTimeout(function(){late=0;raf0(flush)},w);else raf0(flush)}
+ E.kick=function(){if(late){clearTimeout(late);late=0;raf0(flush)}};
+ function flush(ts){pend=false;var g=gap();if(g&&ts-last<(E.on?g-26:g-4)){if(E.on)arm();else{pend=true;raf0(flush)}return}last=ts;if(E.on&&E.flushDue)E.flushDue();var run=Q;Q=new Map();
   run.forEach(function(cb){try{cb(ts)}catch(e){setTimeout(function(){throw e},0)}})}
- window.requestAnimationFrame=function(cb){var i=++seq;Q.set(i,cb);if(!pend){pend=true;raf0(flush)}return i};
+ window.requestAnimationFrame=function(cb){var i=++seq;Q.set(i,cb);if(!pend)arm();return i};
  window.cancelAnimationFrame=function(i){Q.delete(i)};
 }catch(e){}})();
 /* v108 CPU · OFF-SCREEN ANIMATIONS SLEEP: the neon title glow and the chakra aura animate text-shadow / scale forever, which
@@ -301,7 +322,7 @@ section.panel.ix,#glctc1SongComposer{content-visibility:auto;contain-intrinsic-s
  /* v214 REVERB BUDGET: a reverb is the most expensive thing in the studio (12 running reverbs cost ~8x more than 40 synth
     voices). FULL quality: no limit. BALANCED (phones during a song): 6 at once. LIGHT / ECO: 4. The studio's main reverbs
     (marked __prio) always get a place; a module reverb that finds no free place stays dry - nothing awake is ever cut off. */
- function budget(){let q=0;try{q=window.__glctcQ?window.__glctcQ():0}catch(e){}return [99,6,4,4][q]||99}
+ function budget(){let q=0;try{q=window.__glctcQ?window.__glctcQ():0}catch(e){}return q>=3&&window.GLCTC_ECO&&GLCTC_ECO.on?3:[99,6,4,4][q]||99}   /* ECO v2: 3 at once */
  function roomFor(cv){const cap=budget();if(cap>=99)return true;let awake=0;list.forEach(x=>{if(!x.__sleep&&x.context===cv.context)awake++});
   if(cv.__prio)return true;let reserved=0;list.forEach(x=>{if(x.__prio&&x.__sleep&&x.context===cv.context)reserved++});return awake+reserved<cap}
  function tick(){const now=performance.now();if(!buf)buf=new Float32Array(2048);let any=false;
@@ -319,17 +340,19 @@ section.panel.ix,#glctc1SongComposer{content-visibility:auto;contain-intrinsic-s
  window.GLCTC_SLEEPER={stats:()=>{let a=0,s=0;list.forEach(cv=>cv.__sleep?s++:a++);return{awake:a,asleep:s,budget:budget()}}};
 })();
 /* ===== GLCTC1 SAMPLE RATE BY CPU MODE =====
-   ECO (the default on phones): 32 kHz - every node in the studio does a third less work, and it still reproduces up to 16 kHz.
+   ECO: 24 kHz (v2, was 32) - every node in the studio does half the work of 48 kHz, and it still reproduces up to 12 kHz.
    AUTO: 32 kHz on phones and tablets, 44.1 kHz on computers. FULL: the device's own rate. A change of CPU mode applies the next time the page is opened. */
 window.GLCTC_RATE=function(){let mode='auto';try{try{matchMedia('(pointer:coarse)').matches}catch(_){}mode=localStorage.getItem('glctc1.cpuMode')||'auto'}catch(e){}
  let t=false;try{t=matchMedia('(pointer:coarse)').matches}catch(e){}
- return mode==='eco'?{sampleRate:32000}:(mode==='auto'&&t)?{sampleRate:44100}:{}};   /* v209: phones in AUTO run at 44.1 kHz (full audible range, a little lighter than 48 kHz) */   /* v208 STUDIO QUALITY: AUTO and FULL run at the device's own rate (usually 48 kHz, no resampling) on phones too; only ECO drops to 32 kHz */
+ return mode==='eco'?{sampleRate:24000}:   /* ECO v2: 24 kHz (was 32) - every sound node does a quarter less work, still reproduces up to 12 kHz */ (mode==='auto'&&t)?{sampleRate:44100}:{}};   /* v209: phones in AUTO run at 44.1 kHz (full audible range, a little lighter than 48 kHz) */   /* v208 STUDIO QUALITY: AUTO and FULL run at the device's own rate (usually 48 kHz, no resampling) on phones too; only ECO drops to 32 kHz */
 
 /* v118 GLCTC_LEAD: how far ahead a live hit must be scheduled so its fade-in is never rendered late (late = click).
    It is measured from how the audio clock actually advances on this device (phones advance in bigger jumps). */
 (function(){let med=.012,last=null,diffs=[],c=null,k=0;
  function tick(){try{c=c||(window.__glctcCtxs||[]).find(x=>x&&x.state==='running');if(!c||c.state!=='running')return;const n=c.currentTime;if(last!=null&&n!==last){const d=n-last;if(d>0&&d<.2){diffs.push(d);if(diffs.length>120)diffs.shift();if(diffs.length<24||++k%16===0){const s=diffs.slice().sort((a,b)=>a-b);med=s[Math.floor(s.length*.5)]}}}last=n}catch(e){}}   /* SMOOTH v1: median re-sorted every 16th clock step, not every step */
- setInterval(tick,3);
+ var iv=setInterval(tick,3),turn=0;
+ /* ECO v2: after the first 5 s the probe only samples 1 s in every 20 instead of 250 times a second for good */
+ setInterval(function(){var E=window.GLCTC_ECO,go=!(E&&E.on)||(!E.nap&&turn%20<(turn<20?5:1));turn++;if(go&&!iv){last=null;iv=setInterval(tick,3)}else if(!go&&iv){clearInterval(iv);iv=0}},1000);
  window.GLCTC_LEAD=function(){return Math.min(.045,Math.max(.006,med+.003))};
  window.GLCTC_LEAD.step=()=>med})();
 window.GLCTC_NEW_CTX=function(opts){const AC=window.AudioContext||window.webkitAudioContext;
@@ -753,7 +776,7 @@ window.GLCTC_SEARCH=(()=>{'use strict';
 /* v80 GLCTC1 PACKAGE BOOT: when a .glctc1 package is being opened, put its settings back BEFORE any module reads them */
 (function(){try{var pf=localStorage.getItem('glctc1.pkg.pending');if(!pf)return;if(!(Date.now()-Number(pf)<120000)){localStorage.removeItem('glctc1.pkg.pending');sessionStorage.removeItem('glctc1.pkg.pendingLS');return}window.__glctcProjectOpened=true;window.__glctcPkgBoot=true;
  var raw=sessionStorage.getItem('glctc1.pkg.pendingLS');if(!raw)return;var d=JSON.parse(raw),ks=[];for(var i=0;i<localStorage.length;i++)ks.push(localStorage.key(i));
- ks.forEach(function(k){if(/^glctc/i.test(k)&&k!=='glctc1.pkg.pending')localStorage.removeItem(k)});Object.keys(d).forEach(function(k){try{localStorage.setItem(k,d[k])}catch(e){}});sessionStorage.removeItem('glctc1.pkg.pendingLS')}catch(e){console.warn('GLCTC1 package boot',e)}})();
+ ks.forEach(function(k){if(/^glctc/i.test(k)&&k!=='glctc1.pkg.pending'&&!GLCTC_ECO.mine(k))localStorage.removeItem(k)});Object.keys(d).forEach(function(k){if(GLCTC_ECO.mine(k))return;try{localStorage.setItem(k,d[k])}catch(e){}});sessionStorage.removeItem('glctc1.pkg.pendingLS')}catch(e){console.warn('GLCTC1 package boot',e)}})();
 /* Shared musical tuning. The selected frequency is the A4 reference, relative to 440 Hz.
    A separate DC input keeps preset detune, bends and envelopes intact. */
 window.GLCTC_TUNING=(()=>{
@@ -2230,12 +2253,15 @@ function rewireClones(){/* clones lose click handlers: forward clicks to the ori
  var all=track.children,n=all.length/2;for(var i=n;i<all.length;i++)(function(c,o){c.addEventListener("click",function(e){e.preventDefault();o.click()})})(all[i],all[i-n])}
 
 /* ---------- motion: slow drift + swipe / drag / arrows, wraps both ways ---------- */
-var pos=0,setW=0,last=0,holdUntil=0,paused=false,dragging=false,ours=false;
+var pos=0,setW=0,last=0,ecoT=0,holdUntil=0,paused=false,dragging=false,ours=false;
 var reduce=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;if(reduce)setPaused(true);
 function measure(){var n=track.children.length/2;setW=n?track.children[n].offsetLeft-track.children[0].offsetLeft:0}
 function wrap(){if(setW<=0)return;if(track.scrollLeft>=setW){ours=true;track.scrollLeft-=setW}else if(track.scrollLeft<=0&&holdUntil>Date.now()){ours=true;track.scrollLeft+=setW}pos=track.scrollLeft}
 function hold(){holdUntil=Date.now()+RESUME_AFTER}
-function tick(t){var dt=last?Math.min(0.1,(t-last)/1000):0;last=t;
+function tick(t){if(window.GLCTC_ECO.on){if(t-ecoT<4000){requestAnimationFrame(tick);return}   /* ECO v2: same pace on average, one step every 4 s - gliding made the page draw two frames for every one */
+  var gone=ecoT?Math.min(4,(t-ecoT)/1000):0;ecoT=t;last=t;if(!paused&&!dragging&&Date.now()>holdUntil&&setW>0&&!document.hidden&&(!window.__glctcVisible||__glctcVisible(track))){pos+=SPEED*gone;if(pos>=setW)pos-=setW;ours=true;track.scrollLeft=pos}
+  requestAnimationFrame(tick);return}
+ var dt=last?Math.min(0.1,(t-last)/1000):0;last=t;
  if(!paused&&!dragging&&Date.now()>holdUntil&&setW>0&&!document.hidden){pos+=SPEED*dt;if(pos>=setW)pos-=setW;ours=true;track.scrollLeft=pos}
  requestAnimationFrame(tick)}
 track.addEventListener("scroll",function(){if(ours){ours=false;return}hold();wrap()},{passive:true});
@@ -2952,7 +2978,7 @@ window.__glctcLoad=function(){try{var m=window.GLCTC_HUB&&GLCTC_HUB.mods,n=0;if(
 /* CPU budget: audio clocks stay intact; only voice layering and visual refresh are reduced. */
 (function(){
  const style=document.createElement('style');style.textContent='body.glctc-lowfx *{box-shadow:none!important;text-shadow:none!important;filter:none!important;transition:none!important}';document.head.append(style);
- let mode='auto';try{const saved=localStorage.getItem('glctc1.cpuMode');try{matchMedia('(pointer:coarse)').matches}catch(_){}mode=saved||'auto'}catch(e){}if(!['auto','eco','full'].includes(mode))mode='auto';   /* v208: phones start in AUTO too (ECO only when chosen) */
+ let mode='auto';try{const saved=localStorage.getItem('glctc1.cpuMode');try{matchMedia('(pointer:coarse)').matches}catch(_){}mode=saved||'auto'}catch(e){}if(!['auto','eco','full'].includes(mode))mode='auto';   /* v208: phones start in AUTO too · ECO v3: slower devices start in ECO (see the top of the page) */
  let q=0,ema=0,last=performance.now(),lastQuality=-1;const shapers=new Set();
  const T0=performance.now(),TOUCH=(()=>{try{return matchMedia('(pointer:coarse)').matches}catch(e){return false}})();let ots=null,lastStep=0,quiet=0,glitches=0,gT=[];
  /* v209 REAL DROPOUT DETECTOR: compares the audio clock with the wall clock. When the device cannot keep up, the audio clock
@@ -2961,24 +2987,33 @@ window.__glctcLoad=function(){try{var m=window.GLCTC_HUB&&GLCTC_HUB.mods,n=0;if(
   const ts=c.getOutputTimestamp();if(!ts||!ts.performanceTime){return 0}if(!ots||ots.c!==c){ots={c,ct:ts.contextTime,pt:ts.performanceTime};return 0}
   const dp=(ts.performanceTime-ots.pt)/1000,dc=ts.contextTime-ots.ct;ots={c,ct:ts.contextTime,pt:ts.performanceTime};if(dp<=.05||dp>2)return 0;return Math.max(0,(dp-dc)*1000)}catch(e){return 0}}
  const songOn=()=>{try{return!!(window.GLCTC_SONG&&GLCTC_SONG.running())}catch(e){return false}};
+ /* ECO v3: AUTO is already at its lightest and, twice, the sound clock still fell more than 0.3 s behind real time within 15 s of a song (that
+    is sound you can hear missing): this device needs ECO. It starts there from the next visit - never mid-song, and never over a choice
+    made in the CPU menu. */
+ let lc=null,lt=0,l0=0,bad=0;
+ function learn(now,song){const c=mode==='auto'&&song&&q>=3&&!document.hidden&&!window.GLCTC_SONG_EXPORTING?(window.__glctcCtxs||[]).find(x=>x&&x._post&&x.state==='running'):null;
+  if(!c||c!==lc){lc=c||null;lt=now;l0=c?c.currentTime:0;return}if(now-lt<15000)return;
+  const lost=now-lt-(c.currentTime-l0)*1000;lt=now;l0=c.currentTime;if(lost<300||++bad<2)return;
+  try{if(localStorage.getItem('glctc1.cpuMode'))return;localStorage.setItem('glctc1.cpuMode','eco');localStorage.setItem('glctc1.cpuAuto','drop');window.toast('This device is struggling to keep up. The studio will start in ECO, the lighter engine, next time you open or reload it.')}catch(e){}}
  const budget=window.GLCTC_PERF={
   get mode(){return mode},get quality(){return window.__glctcQ()},
-  setMode(value){if(!['auto','eco','full'].includes(value))return;mode=value;try{localStorage.setItem('glctc1.cpuMode',mode)}catch(e){}update(true)},
+  setMode(value){if(!['auto','eco','full'].includes(value))return;mode=value;window.GLCTC_ECO.on=mode==='eco';try{localStorage.setItem('glctc1.cpuMode',mode);localStorage.removeItem('glctc1.cpuAuto')}catch(e){}update(true)},
   registerShaper(node){if(typeof WeakRef==='function')shapers.add({ref:new WeakRef(node),original:null,last:null})},
   getStats(){return{mode,level:window.__glctcQ(),modules:window.__glctcLoad(),timerLagMs:Math.round(ema),dropouts:glitches}}
  };
  window.__glctcQ=function(){if(mode==='full'||window.GLCTC_SONG_EXPORTING)return 0;if(mode==='eco')return 3;return q};   /* v208 STUDIO QUALITY: a song no longer drops to LIGHT just because many modules play - AUTO only steps down when the device actually falls behind (timer lag); exports always render at full quality */
  window.__glctcUiMs=function(){return [33,60,100,140][window.__glctcQ()]};
  function update(force){
-  const now=performance.now(),lag=Math.max(0,now-last-250);last=now;ema=ema*.8+lag*.2;
+  const now=performance.now(),lag=window.GLCTC_ECO.nap?0:Math.max(0,now-last-250);   /* ECO v2: slow ticks while resting are intended, not lag */
+  last=now;ema=ema*.8+lag*.2;
   const m=window.__glctcLoad(),song=songOn(),floor=TOUCH&&song?1:0,lost=lostMs();   /* v209: phones play songs one notch lighter (BALANCED) from the first bar, so nothing rebuilds mid-song */
-  if(lost>6){glitches++;quiet=0;gT.push(now)}else quiet++;gT=gT.filter(t=>now-t<4000);const real=gT.length>=2;   /* two dropouts within 4 s = the device is really struggling (one blip is ignored) */
+  if(lost>6){glitches++;quiet=0;gT.push(now)}else quiet++;gT=gT.filter(t=>now-t<4000);const real=gT.length>=2;learn(now,song);   /* two dropouts within 4 s = the device is really struggling (one blip is ignored) */
   const severeLag=now-T0>8000&&ema>160;   /* page lag only counts when it is extreme, and never while the page is still loading */
   if(force){}
   if(q<floor){q=floor;lastStep=now}
   else if((real||severeLag)&&q<3&&now-lastStep>2500){q++;lastStep=now;quiet=0;gT=[]}   /* a real dropout: step down ONE level, then give it time to settle */
   else if(!song&&q>floor&&quiet>=32&&now-lastStep>8000){q--;lastStep=now;quiet=0}   /* quality comes back only between songs - never mid-song (a change rebuilds effects and can click) */
-  const quality=window.__glctcQ();document.body?.classList.toggle('glctc-live',m>0);document.body?.classList.toggle('glctc-lowfx',quality>0);
+  const quality=window.__glctcQ();document.body?.classList.toggle('glctc-live',m>0);document.body?.classList.toggle('glctc-lowfx',quality>0);document.body?.classList.toggle('glctc-eco',mode==='eco');
   for(const item of shapers){const n=item.ref.deref();if(!n){shapers.delete(item);continue}if(item.original===null)item.original=n.oversample;const target=quality>=2?'none':item.original;if(item.last!==target||n.oversample!==target){n.oversample=target;item.last=target}}
   if(lastQuality!==quality){lastQuality=quality;window.dispatchEvent(new CustomEvent('glctc-cpu-change',{detail:{level:quality}}))}
   const out=document.getElementById('cpuBudgetState');if(out){const text=quality>=3?'LIGHT':quality>=1?'BALANCED':'FULL';if(out.textContent!==text)out.textContent=text}
@@ -2987,8 +3022,8 @@ window.__glctcLoad=function(){try{var m=window.GLCTC_HUB&&GLCTC_HUB.mods,n=0;if(
  document.addEventListener('DOMContentLoaded',()=>{
   const toolbar=document.querySelector('.toolbar');if(!toolbar)return;
   const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:6px;margin:0';label.append('CPU');
-  const select=document.createElement('select');select.id='cpuMode';select.className='field';select.style.width='auto';select.setAttribute('aria-label','CPU performance mode');select.title='Auto keeps full studio quality and only lightens the sound if your device falls behind. Eco (32 kHz, fewer layers, short reverbs) is for slow devices that crackle. Full never lightens anything.';
-  [['auto','AUTO'],['eco','ECO'],['full','FULL']].forEach(([value,text])=>select.add(new Option(text,value)));select.value=mode;select.onchange=()=>budget.setMode(select.value);label.append(select);
+  const select=document.createElement('select');select.id='cpuMode';select.className='field';select.style.width='auto';select.setAttribute('aria-label','CPU performance mode');select.title='Auto keeps full studio quality and only lightens the sound if your device falls behind. Eco is the lightest way to run the studio, for slower phones, tablets and laptops: simpler sound (24 kHz, fewer layers, short reverbs), calmer screen, and the engine rests when nothing plays. Full never lightens anything. Slower devices start in Eco by themselves until you choose here.';
+  [['auto','AUTO'],['eco','ECO'],['full','FULL']].forEach(([value,text])=>select.add(new Option(text,value)));select.value=mode;select.onchange=()=>{budget.setMode(select.value);try{const c=(window.__glctcCtxs||[]).find(x=>x&&x._post&&x.state!=='closed'),want=(window.GLCTC_RATE()||{}).sampleRate;if(c&&(want?c.sampleRate!==want:c.sampleRate<44100))window.toast('CPU '+select.value.toUpperCase()+' is on. Save your work, then reload the page once so the sound engine switches too.')}catch(e){}};   /* ECO v2: the sample rate can only change on a fresh page */label.append(select);
   const out=document.createElement('small');out.id='cpuBudgetState';label.append(out);toolbar.append(label);update(true);
  },{once:true});
 })();
@@ -3012,6 +3047,40 @@ document.addEventListener('pointerdown',function(e){var t=e.target&&e.target.nod
 window.glctcPrewarm=function(){if(window.__glctcWarm||window.__glctcWarming)return;window.__glctcWarming=true;var go=function(){try{window.GLCTC_AUDIO&&GLCTC_AUDIO()}catch(e){}Promise.resolve()   /* NO VOX v1: the vocal engine starts only when you use it */.then(function(){return new Promise(function(r){setTimeout(r,60)})}).then(function(){try{window.GALACTIC_ONE&&GALACTIC_ONE.getRig&&GALACTIC_ONE.getRig()}catch(e){}try{window.GLCTC_WS&&GLCTC_WS.ensureBuses&&GLCTC_WS.ensureBuses()}catch(e){}window.__glctcWarm=true;window.__glctcWarming=false})};setTimeout(go,350)};
 window.addEventListener('pointerdown',function(){window.glctcPrewarm()},{once:true,capture:true});window.addEventListener('keydown',function(){window.glctcPrewarm()},{once:true,capture:true});
 window.glctcSoftStop=function(){try{window.GALACTIC_ONE&&GALACTIC_ONE.panic&&GALACTIC_ONE.panic()}catch(e){}try{window.GALACTIC_VOX&&GALACTIC_VOX.panic&&GALACTIC_VOX.panic()}catch(e){}try{window.GLCTC_WS&&GLCTC_WS.panic&&GLCTC_WS.panic()}catch(e){}};
+</script>
+<style id="glctc1-eco-css">/* ECO v2: decorations that repaint forever hold still. Lamps that mean something (record, queued) keep blinking. */
+body.glctc-eco #glctc1Header .gu-brand,body.glctc-eco #glctc1Ads,body.glctc-eco .chakra-button:before,body.glctc-eco .chakra-button .chakra-mandala{animation:none!important}
+body.glctc-eco *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}</style>
+<script id="glctc1-eco">
+/* ===== ECO v2 · THE STUDIO RESTS =====
+   With nothing playing, the sound engine still ran every mixer channel, LFO and meter (a quarter of a computer core, far more on
+   a phone) and the page kept checking itself hundreds of times a second. In ECO, after 10 s without a touch and 4 s of silence,
+   the audio engine is paused and screen upkeep drops to once a second. Any touch, key, scroll, MIDI note or started sound wakes
+   it at once. It never rests while something plays, records, exports, listens to a microphone or has a pop-out window open. */
+(()=>{'use strict';const E=window.GLCTC_ECO,q=f=>{try{return f()}catch(e){return null}},mics=[],recs=new Set();
+ let c=null,an=null,buf=null,still=0;
+ q(()=>{const P=window.AudioContext.prototype,m=P.createMediaStreamSource;P.createMediaStreamSource=function(st){mics.push(new WeakRef(st));return m.apply(this,arguments)}});
+ q(()=>{const P=MediaRecorder.prototype,s=P.start;P.start=function(){recs.add(this);return s.apply(this,arguments)}});
+ const live=r=>{const s=r.deref();return !!s&&s.getAudioTracks().some(t=>t.readyState==='live')};
+ const busy=()=>{for(const r of recs)if(r.state==='inactive')recs.delete(r);
+  return !!(window.GLCTC_SONG_EXPORTING||window.__glctcPlaying||recs.size||mics.some(live)||window.__glctcLoad()>0||q(()=>GLCTC_TRANSPORT.busy())||q(()=>GLCTC_SONG.running())
+   ||q(()=>glctcTimeline.playing())||q(()=>GLCTC_HEALBAND.running())||q(()=>GLCTC_POP.list.length)||q(()=>document.querySelector('#bncBox .bnc-go.on'))||(c&&GLCTC_ENGINE.busy(c)))};
+ const loud=()=>{if(!c||!c._fin||c.state!=='running')return false;if(!an||an.context!==c){an=c.createAnalyser();an.fftSize=2048;buf=new Float32Array(2048);c._fin.connect(an)}
+  an.getFloatTimeDomainData(buf);for(let i=0;i<2048;i++)if(buf[i]>1e-4||buf[i]<-1e-4)return true;return false};
+ E.wake=()=>{still=0;if(!E.nap)return;E.nap=false;if(c&&c.__ecoNap){c.__ecoNap=false;if(c.state!=='closed')q(()=>c.resume())}E.kick&&E.kick()};
+ function check(){const now=performance.now();c=(window.__glctcCtxs||[]).find(x=>x&&x._post&&x.state!=='closed')||null;
+  if(!E.on||now-E.at<10000||(E.nap&&c&&c.__ecoNap&&c.state==='running')||busy()||loud()){E.wake();return}
+  if(E.nap||(still+=500)<4000)return;
+  E.nap=true;if(c&&c.state==='running'){c.__ecoNap=true;q(()=>c.suspend().catch(()=>{}))}}
+ /* recordings are made at the engine's own rate, so say so before someone keeps an ECO file as the master */
+ E.note=x=>{if(E.on&&x&&x.sampleRate<44100)q(()=>window.toast('ECO records at '+Math.round(x.sampleRate/1000)+' kHz. For a full-quality file set CPU to AUTO, reload the page, then record.'))};
+ E.at=performance.now();
+ const hit=e=>{if(e&&!e.isTrusted)return;E.at=performance.now();if(E.nap)E.wake()};   /* real touches only - the studio also sends itself input events */
+ ['pointerdown','pointermove','touchstart','touchmove','wheel','keydown','input'].forEach(t=>window.addEventListener(t,hit,{capture:true,passive:true}));
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)hit()});
+ setInterval(check,500);
+ if(E.fresh)window.addEventListener('load',()=>setTimeout(()=>[0,2600,5200].forEach(t=>setTimeout(()=>q(()=>window.toast('ECO is on: the lighter engine suits this device. You can change it any time in the CPU menu.')),t)),1500));
+})();
 </script>
 <script>
 /* v105 GLCTC_LAT · LATENCY ENGINE
@@ -4357,7 +4426,7 @@ Object.assign(GLCTC_CLOCK,{
  },
  prepare(id,beat){return window.GLCTC_SONG?.prepareStep?.(id,beat)||{on:true,beat,section:null}},
  within(id,fn){const prev=this.owner;this.owner=id;try{return fn()}finally{this.owner=prev}},
- every(id,fn){this.jobs.set(id,fn);if(!this.pulseTimer)this.pulseTimer=setInterval(()=>this.pulse(),(()=>{try{return matchMedia('(pointer:coarse)').matches?20:10}catch(e){return 10}})());   /* v214: phones check the schedule 50x a second instead of 100x - the 0.45 s look-ahead covers it */return {clockJob:id}},
+ every(id,fn){this.jobs.set(id,fn);if(!this.pulseTimer)this.pulseTimer=setInterval(()=>this.pulse(),(()=>{try{return matchMedia('(pointer:coarse)').matches||(window.GLCTC_ECO&&GLCTC_ECO.on)?20:10}catch(e){return 10}})());   /* v214: phones check the schedule 50x a second instead of 100x - the 0.45 s look-ahead covers it */return {clockJob:id}},
  cancel(handle){if(handle&&handle.clockJob){this.jobs.delete(handle.clockJob);if(!this.jobs.size){clearInterval(this.pulseTimer);this.pulseTimer=0}}else clearInterval(handle)},
  pulse(){{const t=performance.now(),gap=this._lp?t-this._lp:10;this._lp=t;this._ge=(this._ge||10)*.92+gap*.08;   /* v100 ADAPTIVE LOOK-AHEAD */
   if(gap>140||this._ge>28){const want=Math.min(1.1,.45+gap/1000*1.5+(this._ge>28?.15:0));if(want>this.AHEAD)this.AHEAD=want;this._calm=0}
@@ -4728,7 +4797,7 @@ async function importPackage(file){
 const GLCTC_PKG=(()=>{
  const MAGIC='GLCTC1PK',VERSION=2,HEAD=20,PENDING_DB='glctc1_pkg_pending',FLAG='glctc1.pkg.pending',PENDING_LS='glctc1.pkg.pendingLS';
  const SKIP_DB=new Set([DB_NAME,PENDING_DB]),KNOWN_DB=['glctc1_divine09_samples','glctc1_master_samples'];
- const ourKey=k=>/^glctc/i.test(k)&&k!==FLAG;
+ const ourKey=k=>/^glctc/i.test(k)&&k!==FLAG&&!GLCTC_ECO.mine(k);   /* ECO v3: the CPU mode belongs to the device, not to the project */
  const TAGS=['$obj','$num','$blob','$ab','$ta','$audio','$date','$map','$set'];
  const TA=['Int8Array','Uint8Array','Uint8ClampedArray','Int16Array','Uint16Array','Int32Array','Uint32Array','Float32Array','Float64Array'];
  const te=new TextEncoder(),td=new TextDecoder();
@@ -4843,7 +4912,7 @@ const GLCTC_PKG=(()=>{
   status('Opening package · restarting the studio…');toast('Opening '+(man.name||'package')+' · the studio restarts once to load every module');
   window.__glctcReloading=true;setTimeout(()=>location.reload(),350);return true;
  }
- function applyLS(ls){Object.keys(localStorage).filter(ourKey).forEach(k=>localStorage.removeItem(k));Object.entries(ls||{}).forEach(([k,v])=>{try{localStorage.setItem(k,v)}catch(e){console.warn('GLCTC1 package: setting not restored',k,e)}})}
+ function applyLS(ls){Object.keys(localStorage).filter(ourKey).forEach(k=>localStorage.removeItem(k));Object.entries(ls||{}).forEach(([k,v])=>{if(GLCTC_ECO.mine(k))return;try{localStorage.setItem(k,v)}catch(e){console.warn('GLCTC1 package: setting not restored',k,e)}})}
  async function resume(){
   let flag=null;try{flag=localStorage.getItem(FLAG)}catch(e){}if(!flag)return;
   const finish=()=>{try{localStorage.removeItem(FLAG)}catch(e){}pending('del').catch(()=>{})};
@@ -21279,7 +21348,7 @@ async function finish(reason){if(!X||X.done)return;X.done=true;const x=X;clearIn
  const blob=new Blob([wav24(L.subarray(a,e),R.subarray(a,e),x.sr)],{type:'audio/wav'}),u=URL.createObjectURL(blob),d=document.createElement('a');
  let S={};try{S=GLCTC_SONG.state()||{}}catch(_){}const nm=('GLCTC1 Song '+((($('gscGenre')||{}).value)||'')+' '+Math.round(S.bpm||GLCTC_CLOCK.bpm)+'bpm').replace(/[^\w\- ]+/g,'').trim();
  d.href=u;d.download=nm+'.wav';document.body.append(d);d.click();setTimeout(()=>{URL.revokeObjectURL(u);d.remove()},4000);
- X=null;window.GLCTC_SONG_EXPORTING=false;say('EXPORT DONE · '+fmt(buf.duration)+' · 24-bit / '+Math.round(x.sr/100)/10+' kHz · saved as "'+nm+'.wav" · check your downloads');}
+ X=null;window.GLCTC_SONG_EXPORTING=false;say('EXPORT DONE · '+fmt(buf.duration)+' · 24-bit / '+Math.round(x.sr/100)/10+' kHz · saved as "'+nm+'.wav" · check your downloads'+(x.sr<44100?' · ECO quality: for a studio file set CPU to AUTO, reload and export again':''));}
 async function start(){try{GLCTC_WS.ensureBuses()}catch(e){}const c=AC();if(!c){say('EXPORT · audio is not ready – press PLAY once, then try again.');return}try{await c.resume()}catch(e){}const src=c._fin;if(!src){say('EXPORT · master output not ready – press PLAY once, then try again.');return}
  try{if(songOn())GLCTC_SONG.stop();GLCTC_HUB.stopAll()}catch(e){}await wait(500);
  window.GLCTC_SONG_EXPORTING=true;try{window.dispatchEvent(new CustomEvent('glctc-cpu-change',{detail:{level:0}}))}catch(e){}   /* v208: full quality while exporting */
@@ -21292,7 +21361,7 @@ async function start(){try{GLCTC_WS.ensureBuses()}catch(e){}const c=AC();if(!c){
  else{sp=c.createScriptProcessor(4096,2,2);src.connect(sp);sp.connect(sink);sink.connect(c.destination);
   X={src,sp,sink,L:[],R:[],sr:c.sampleRate,t0:0,dur:0,done:false};
   sp.onaudioprocess=ev=>{if(!X||X.done)return;X.L.push(new Float32Array(ev.inputBuffer.getChannelData(0)));X.R.push(new Float32Array(ev.inputBuffer.getChannelData(1)))}}
- say('EXPORT · starting the song from the top…');const p=$('gscPlay');if(p&&!p.disabled)p.click();else{try{GLCTC_SONG.play()}catch(e){}}
+ window.GLCTC_ECO.note&&GLCTC_ECO.note(c);say('EXPORT · starting the song from the top…');const p=$('gscPlay');if(p&&!p.disabled)p.click();else{try{GLCTC_SONG.play()}catch(e){}}
  let g=0;while(!(GLCTC_SONG.running&&GLCTC_SONG.running())&&g++<80){await wait(250);if(!X)return}
  if(!X)return;if(!GLCTC_SONG.running()){say('EXPORT · the song did not start.');finish('early');return}
  let S={};try{S=GLCTC_SONG.state()||{}}catch(e){}const beats=(()=>{try{return+GLCTC_SONG.lengthBeats()}catch(e){return 0}})()||((S.secs||[]).reduce((a,s)=>a+(+s.bars||0),0)*4);
@@ -22229,7 +22298,7 @@ async function begin(){
  const est=srcs.length*(secs?secs+tail:120);if(est>1500&&!await GLCTC_ASK.yes('Bouncing '+srcs.length+' channels for '+(secs?(secs+tail).toFixed(0)+' s':'a long time')+' uses a lot of memory. Continue?','CONTINUE'))return;
  const R=REC={c,sr,srcs,bars,secs,tail,limit:secs?secs+tail:0,snap:soloSnap(),started:'',mods:[],T0:null,t0:performance.now(),groups:[],end:0,mix:mode.value==='mix'};
  if(soloCb.checked)R.soloed=soloOnly(srcs.map(s=>s.k));
- const mute=c.createGain();mute.gain.value=0;mute.connect(c.destination);R.mute=mute;
+ window.GLCTC_ECO.note&&GLCTC_ECO.note(c);const mute=c.createGain();mute.gain.value=0;mute.connect(c.destination);R.mute=mute;
  for(let g0=0;g0<srcs.length;g0+=PER){
   const part=srcs.slice(g0,g0+PER),n=part.length,mg=c.createChannelMerger(n*2),sp=c.createScriptProcessor(4096,n*2,1);
   sp.channelCount=n*2;sp.channelCountMode='explicit';sp.channelInterpretation='discrete';
@@ -27271,7 +27340,7 @@ function paint(){if(!UI)return;const ci=chakraIdx();UI.chBtns.forEach((b,i)=>b.c
  UI.qkInfo.textContent=S.qk?'computer keys play the keys on screen: Z-row, A-row, Q-row from the left edge':'';
  if(S.bank==='big')[...UI.pads.children].forEach((el,i)=>el.classList.toggle('sel',!!(S.sel&&S.sel.t==='pad'&&S.sel.i===i)));
  UI.bFull.classList.toggle('on',!!S.full);UI.bFull.textContent=S.full?'⛶ FULL SOUND: '+INST[S.full].n.toUpperCase()+' · EXIT':'⛶ FULL SOUND MODE'}
-function frame(){requestAnimationFrame(frame);if(!UI||!UI.P.offsetParent)return;let bpm=120;try{bpm=clock().bpm}catch(e){}UI.bpm.textContent=String(Math.round(bpm*10)/10);
+function frame(){requestAnimationFrame(frame);if(!UI||!UI.P.offsetParent||(window.GLCTC_ECO.on&&!__glctcVisible(UI.P)))return;let bpm=120;try{bpm=clock().bpm}catch(e){}UI.bpm.textContent=String(Math.round(bpm*10)/10);
  if(L.run&&A){const p=loopPos(),LB=loopBeats();if(UI.ph)UI.ph.style.left=(p/LB*100)+'%';if(UI.rph){UI.rph.style.left=(p*4*RS.cw)+'px';const R=UI.roll,x=p*4*RS.cw;if(x<R.scrollLeft+40||x>R.scrollLeft+R.clientWidth-40)R.scrollLeft=Math.max(0,x-120)}UI.pos.textContent=(Math.floor(p/4)+1)+'.'+(Math.floor(p%4)+1)}
  else if(A&&liveOn()){const LB=loopBeats(),p=(((beatNow()-liveOrg())%LB)+LB)%LB;if(UI.ph)UI.ph.style.left=(p/LB*100)+'%';if(UI.rph){UI.rph.style.left=(p*4*RS.cw)+'px';const R=UI.roll,x=p*4*RS.cw;if(x<R.scrollLeft+40||x>R.scrollLeft+R.clientWidth-40)R.scrollLeft=Math.max(0,x-120)}UI.pos.textContent='SONG '+(Math.floor(p/4)+1)+'.'+(Math.floor(p%4)+1);if(performance.now()-liveT>400)liveRedraw()}
  else{UI.pos.textContent='1.1';if(UI.ph)UI.ph.style.left='0%';if(LIVE.length||LIVED.size){LIVE.length=0;LIVED.clear();liveRedraw()}}}

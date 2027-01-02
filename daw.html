@@ -65,7 +65,7 @@ W.setTimeout=(f,ms,...a)=>{const p=P.length&&typeof f==='function'&&covered()&&P
    caused a redraw of their own. When no frame comes (page hidden) they run within 120 ms. Note schedulers are faster than 200 ms and are never held. */
 const E=W.GLCTC_ECO,due=new Set();let dueT=0;E.flushDue=()=>{if(dueT){ct(dueT);dueT=0}if(!due.size)return;const l=[...due];due.clear();for(const id of l){const r=IV.get(id);if(r)try{r.run()}catch(e){bump(e)}}};
 W.setInterval=(f,ms,...a)=>{if(typeof f!=='function')return si(f,ms,...a);const r={ms:Math.max(4,+ms||0),last:now(),run:()=>f.apply(W,a)};const id=si(()=>{if(E.nap&&r.ms<1000){const n=now();if(n-(r.nl||0)<990)return;r.nl=n}   /* at rest: once a second */
-  if(P.length&&covered()){const n=now();if(n-r.last<r.ms*.5)return;r.last=n}else if(E.on&&!P.length&&r.ms>=200){due.add(id);if(!dueT)dueT=st(E.flushDue,120);return}f.apply(W,a)},ms);IV.set(id,r);return id};
+  if(P.length&&covered()){const n=now();if(n-r.last<r.ms*.5)return;r.last=n}else if((E.on||E.calm&&E.calm())&&!P.length&&r.ms>=200){due.add(id);if(!dueT)dueT=st(E.flushDue,120);return}f.apply(W,a)},ms);IV.set(id,r);return id};
 W.clearTimeout=W.clearInterval=id=>{const r=TO.get(id);if(r){TO.delete(id);try{r.p?r.p.w.clearTimeout(r.h):ct(r.h)}catch(e){}return}if(IV.delete(id))ci(id);else ct(id)};
 const boost=p=>{if(!covered()||P.find(seen)!==p)return;const n=now();for(const r of [...IV.values()])if(n-r.last>=r.ms*.9){r.last=n;try{r.run()}catch(e){bump(e)}}},home=p=>{for(const r of TO.values())if(r.p===p){try{p.w.clearTimeout(r.h)}catch(e){}r.p=null;r.h=st(r.run,Math.max(0,r.due-now()))}};
 /* --- "is it on screen" and size sensors --- */
@@ -284,12 +284,15 @@ window.GLCTC_AT=function(c,until,fn,ms){const go=()=>{let left=-1;try{left=c.sta
    Measured: the page re-painted all 60,000 nodes on every frame while a song played. */
 (function(){'use strict';try{
  var raf0=window.requestAnimationFrame.bind(window),Q=new Map(),seq=0,pend=false,last=0,E=window.GLCTC_ECO,late=0;
- function gap(){if(E.on)return E.nap?1000:performance.now()-E.at<1500?40:100;   /* ECO v2: 25 fps while you touch it, 10 fps while it plays by itself, 1 fps at rest */var q=0;try{q=window.__glctcQ?window.__glctcQ():0;if(q<1&&window.GLCTC_SONG&&GLCTC_SONG.running&&GLCTC_SONG.running())q=1}catch(e){}return [0,33,40,50][q]||0}   /* a playing song draws at 30 fps at most */
+ /* CLEAN v1: calm = a song is playing in FULL or AUTO. Screen timers then share the next drawn frame, as in ECO: each one forced a redraw of its own */
+ E.calm=function(){try{return !!(window.GLCTC_SONG&&GLCTC_SONG.running&&GLCTC_SONG.running())}catch(e){return false}};
+ var TOUCHY=false;try{TOUCHY=matchMedia('(pointer:coarse)').matches}catch(e){}
+ function gap(){if(E.on)return E.nap?1000:performance.now()-E.at<1500?40:100;   /* ECO v2: 25 fps while you touch it, 10 fps while it plays by itself, 1 fps at rest */var q=0;try{q=window.__glctcQ?window.__glctcQ():0;if(q<1&&window.GLCTC_SONG&&GLCTC_SONG.running&&GLCTC_SONG.running())q=1}catch(e){}return [0,TOUCHY?40:33,40,50][q]||0}   /* a playing song draws at 30 fps at most */
  /* ECO v2: wait on a timer until the next frame is due. Asking the browser for a frame and then skipping it still made it
     process the whole page 60 times a second - by far the largest cost on a phone. */
- function arm(){pend=true;var w=E.on?gap()-(performance.now()-last)-8:0;if(w>10)late=setTimeout(function(){late=0;raf0(flush)},w);else raf0(flush)}
+ function arm(){pend=true;var g=gap(),w=g?g-(performance.now()-last)-8:0;   /* CLEAN v1: FULL and AUTO wait on the timer too while a song plays. They drew 30 times a second but woke the whole page on every screen refresh (60-120 a second) */if(w>10)late=setTimeout(function(){late=0;raf0(flush)},w);else raf0(flush)}
  E.kick=function(){if(late){clearTimeout(late);late=0;raf0(flush)}};
- function flush(ts){pend=false;var g=gap();if(g&&ts-last<(E.on?g-26:g-4)){if(E.on)arm();else{pend=true;raf0(flush)}return}last=ts;if(E.on&&E.flushDue)E.flushDue();var run=Q;Q=new Map();
+ function flush(ts){pend=false;var g=gap();if(g&&ts-last<(E.on?g-26:g-14)){arm();return}last=ts;if(E.flushDue&&(E.on||E.calm()))E.flushDue();var run=Q;Q=new Map();
   run.forEach(function(cb){try{cb(ts)}catch(e){setTimeout(function(){throw e},0)}})}
  window.requestAnimationFrame=function(cb){var i=++seq;Q.set(i,cb);if(!pend)arm();return i};
  window.cancelAnimationFrame=function(i){Q.delete(i)};
@@ -371,9 +374,10 @@ window.GLCTC_NEW_CTX=function(opts){const AC=window.AudioContext||window.webkitA
  /* v175 SMOOTH PLAYBACK: the studio asked for the smallest possible audio buffer ("interactive"). With eight synth modules running,
     weaker devices ran the buffer dry many times a second - crackle, a bit-crushed "computer" sound, dropped and late notes.
     Phones / tablets and ECO now use "playback" buffers, computers "balanced". The song scheduler plans 0.45 s ahead, so timing is
-    unaffected; only live key presses respond a little later. FULL keeps "interactive". */
+    unaffected; only live key presses respond a little later. CLEAN v1: FULL does the same. It is the heaviest mode and had the smallest
+    buffer, so it was the first to crackle on a phone. The sound is the same. */
  let mode='auto',touch=false;try{touch=matchMedia('(pointer:coarse)').matches}catch(_){}try{mode=localStorage.getItem('glctc1.cpuMode')||'auto'}catch(_){}
- const lat=mode==='full'?'interactive':(touch||mode==='eco')?'playback':'balanced';opts=Object.assign({},opts,{latencyHint:lat});
+ const lat=(touch||mode==='eco')?'playback':'balanced';opts=Object.assign({},opts,{latencyHint:lat});
  try{return new AC(Object.assign({},opts,window.GLCTC_RATE()))}catch(e){try{return new AC(opts)}catch(_){return new AC()}}};
 /* ===== GLCTC1 GLIDE KEYBOARDS =====
    Every on-screen keyboard plays like the Instrument Designer's: hold a key and it sustains, slide your finger and the notes
@@ -12617,18 +12621,16 @@ window.GLCTC_ELECTROMIX=(()=>{'use strict';
 /* ===== DRUMS LEAD v1 · the last word on drums against music ====================================================================
    Measured with every group recorded on its own in the drops: the meters said the drums led by 4-7 dB, but that was the 50 Hz kick. In the
    range a phone, laptop or small speaker plays (300 Hz and up) they were level with the synths or up to 4 dB UNDER them. Each genre is now
-   set by what you can hear there: [drums, music, presence, master drive] in dB, measured per genre. Drum sounds are not changed: presence is a
+   set by what you can hear there: [drums, music, presence] in dB, measured per genre. Drum sounds are not changed: presence is a
    wide lift around 1.8 kHz on the drum bus, and GLCTC_PUNCH makes the music step aside for every kick, snare and clap.
    Ambient, meditation and the chakra songs are left alone. */
 window.GLCTC_DRUMLEAD=(()=>{'use strict';
- const T={"techno":[2.3,-7.5,4.0,2.5],"deephouse":[1.0,-3.6,2.5,1.6],"techhouse":[1.3,-4.5,2.9,2.0],"latinhouse":[1.7,-5.7,3.4,2.6],"disco":[1.0,-3.3,2.4,1.4],"hardstyle":[2.1,-6.9,3.9,3.2],"psytrance":[1.0,-3.5,2.5,1.5],"gabber":[1.3,-4.4,2.9,1.9],"oldjungle":[0.3,-1,1.2,0],"liquid":[0.7,-1.6,1.9,0.7],"nuskool":[0.6,-1.0,1.7,0.5],"garage":[1.2,-4.2,2.8,1.8],"dubstep":[0.8,-2.1,2.0,0.9],"jerseyclub":[0.9,-2.9,2.3,1.3],"eastcoast":[0.6,-1.2,1.7,0.6],"south":[1.7,-5.7,3.4,2.6],"drill":[1.7,-5.6,3.4,1.6],"phonk":[1.8,-5.8,3.4,1.6],"rnb":[1.0,-3.5,2.5,1.5],"afrobeats":[1.0,-3.2,2.4,1.4],"reggaeton":[1.0,-3.6,2.5,1.6],"reggae":[0.8,-2.3,2.1,1.0],"dub":[1.2,-4.1,2.7,1.8],"pop":[2.0,-6.6,3.8,3.0],"house":[1.3,-4.5,2.9,2.0],"melodictechno":[1.5,-5.0,3.1,2.2],"tribalhouse":[1.0,-3.6,2.5,1.5],"proghouse":[1.2,-4.2,2.8,0.9],"hardhouse":[0.9,-2.7,2.2,1.1],"trance":[1.3,-4.3,2.8,0.9],"happyhardcore":[1.2,-4.0,2.7,1.8],"dnb":[1.2,-4.2,2.8,1.9],"jungle":[0.5,-1,1.5,0.3],"breaks":[1.0,-3.2,2.4,1.4],"electro":[1.3,-4.4,2.9,1.0],"bassline":[0.8,-2.4,2.1,1.0],"futurebass":[1.1,-3.9,2.7,1.7],"hiphop":[0.8,-2.1,2.0,0.9],"westcoast":[0.9,-2.9,2.3,1.3],"ukhiphop":[0.8,-2.6,2.2,1.1],"trap":[0.9,-3.0,2.3,1.3],"lofi":[0.5,-1,1.6,0.4],"amapiano":[1.5,-5.1,3.2,2.3],"afrohouse":[1.4,-4.8,3.1,2.2],"bailefunk":[0.8,-2.5,2.2,1.1],"dancehall":[1.2,-4.1,2.7,1.8],"ska":[0.8,-2.5,2.2,1.1],"synthwave":[0.8,-2.3,2.1,1.0]};
+ const T={"techno":[0.5,-9.5,3.5],"deephouse":[0.4,-4.3,2.9],"techhouse":[0.5,-5.2,3.4],"latinhouse":[0.7,-6.4,4.1],"disco":[0.4,-4.0,2.8],"hardstyle":[0.8,-7.6,4.5],"psytrance":[0.4,-4.2,2.9],"gabber":[0.5,-5.1,3.4],"oldjungle":[0.1,-1.7,1.3],"liquid":[0.3,-2.3,2.2],"nuskool":[0.2,-1.7,1.9],"garage":[0.5,-4.9,3.3],"dubstep":[0.3,-2.8,2.3],"jerseyclub":[0.4,-3.6,2.7],"eastcoast":[0.2,-1.9,1.9],"south":[0.7,-6.4,4.1],"drill":[0.7,-6.3,4.1],"phonk":[0.7,-6.5,4.1],"rnb":[0.4,-4.2,2.9],"afrobeats":[0.4,-3.9,2.8],"reggaeton":[0.4,-4.3,2.9],"reggae":[0.3,-3.0,2.4],"dub":[0.5,-4.8,3.2],"pop":[0.8,-7.3,4.5],"house":[0.5,-5.2,3.4],"melodictechno":[0.6,-5.7,3.7],"tribalhouse":[0.4,-4.3,2.9],"proghouse":[0.5,-4.9,3.3],"hardhouse":[0.4,-3.4,2.6],"trance":[0.5,-5.0,3.3],"happyhardcore":[0.5,-4.7,3.2],"dnb":[0.5,-4.9,3.3],"jungle":[0.2,-1.7,1.7],"breaks":[0.4,-3.9,2.8],"electro":[0.5,-5.1,3.4],"bassline":[0.3,-3.1,2.4],"futurebass":[0.4,-4.6,3.1],"hiphop":[0.3,-3.6,2.4],"westcoast":[0.4,-3.6,2.7],"ukhiphop":[0.3,-3.3,2.5],"trap":[0.4,-3.7,2.7],"lofi":[0.2,-1.7,1.8],"amapiano":[0.6,-5.8,3.8],"afrohouse":[0.6,-5.5,3.7],"bailefunk":[0.3,-3.2,2.5],"dancehall":[0.5,-4.8,3.2],"ska":[0.3,-3.2,2.5],"synthwave":[0.3,-3.0,2.4]};
  const MUS={SYNTHS:1,INSTRUMENTS:1,VOCALS:1};
- const H=window.GLCTC_MIXHOLD||{},D0={};for(const g in T)if(H[g]&&Number.isFinite(H[g].d))D0[g]=H[g].d;
- /* the mix is lighter now, so the master starts that much further up and songs stay as loud. Only for songs made with this balance (their bus inserts
-    carry _dl): a project saved before it keeps its own mix and its own master level. */
+ /* led = this song was made with this balance. CLEAN v1: the master is NOT turned up to make up for the lighter music. Doing that (v1) made the
+    limiter pull the whole mix down about 5 dB on every hit and clip the drums - it sounded like stuttering. */
  const led=()=>{try{for(let i=0;i<8;i++)if((GLCTC_FX.chainOf('bus:'+i)||[]).some(f=>f&&f._dl))return true}catch(e){}return false};
- const sync=g=>{const on=led();if(g in D0)H[g].d=+(D0[g]+(on?T[g][3]:0)).toFixed(1);return on};
- return{table:T,led,sync,trim:(g,n)=>{const t=T[g];return!t?0:n==='DRUMS'?t[0]:MUS[n]?t[1]:0},pres:g=>T[g]?T[g][2]:0}})();
+ return{table:T,led,trim:(g,n)=>{const t=T[g];return!t?0:n==='DRUMS'?t[0]:MUS[n]?t[1]:0},pres:g=>T[g]?T[g][2]:0}})();
 /* v106 COMPOSER GROUP BUSES: every module is ROUTED (not sent) to its own group bus, and each group gets its own EQ,
    glue compression and colour before the master - the way a mix engineer bus-processes a track:
    BUS 1 DRUMS (80LA8 · DIVINE09 · LOOPER) · BUS 2 SUB (SUB-01) · BUS 3 BASS (30LEE) · BUS 4 SYNTHS (0010110 · GALACTIC ONE)
@@ -20417,8 +20419,8 @@ const MATCH_T=-7.8;   /* LOUD MATCH v3: the one loud level every song's drops ar
 function drumClip(d){try{const ch=GLCTC_FX.chainOf('bus:0');let i=-1;ch.forEach((f,k)=>{if(f&&f.type==='clip')i=k});if(i<0)return;const f=ch[i];if(!f._b0||f._b0.g!==S.genre)f._b0={g:S.genre,drive:+f.p.drive||0,out:+f.p.out||0};const nc=Math.max(0,Math.min(6,(S.clip||0)+d));if(nc===(S.clip||0))return;S.clip=nc;GLCTC_FX.set('bus:0',i,{drive:Math.min(12,f._b0.drive+nc),out:Math.max(-12,f._b0.out-nc)})}catch(e){}}   /* LOUD MATCH v3: turns the DRUMS bus's own soft clipper up (level made up after it) */   /* MAX LOUD v2: loudness ceiling for the drops (this meter) - the limiter budget is the real brake */   /* LOUDNESS LOCK v1: the one drop loudness every song is matched to (this meter's short-term reading) */
 const DRIVE_G={"afrobeats":4.8,"disco":7.5,"rnb":4.8,"bassline":7.5,"jerseyclub":4.8,"gabber":7.5,"futurebass":4.8,"dub":4.8,"proghouse":7.5,"reggaeton":4.8,"latinhouse":7.5,"dancehall":4.8,"bailefunk":4.8,"techno":6.9,"house":6.2,"trap":7.8,"oldjungle":-2.4,"reggae":4.8,"hardstyle":10,"deephouse":8.1,"dnb":3.3,"hiphop":5.3,"pop":7.5,"meditation":5.4,"ambient":8.5,"melodictechno":5.9,"techhouse":7.5,"tribalhouse":6.8,"hardhouse":12.8,"trance":6.9,"psytrance":6.4,"happyhardcore":7,"jungle":0.4,"liquid":9.2,"breaks":7.4,"nuskool":4,"electro":8.9,"garage":7.1,"dubstep":6.4,"eastcoast":7.4,"westcoast":6.6,"south":7.2,"ukhiphop":6.2,"drill":8,"phonk":7,"lofi":7.3,"amapiano":6,"afrohouse":7.1,"ska":6.1,"synthwave":10.2,"chakra:0":4.5,"chakra:1":4.5,"chakra:2":4.5,"chakra:3":4.5,"chakra:4":4.5,"chakra:5":4.5,"chakra:6":4.5};   /* LOUDNESS LOCK v1: measured starting drive per genre - the first drop of a song already sits on the matched loudness */   /* LEVEL v1: starting input gain - the middle of where 12 genres settled (~3 afro house ... ~9 trap); each genre then remembers its own */    /* FIXED v2: +3 dB after the SUB came down 5 dB (measured: still ~9 dB crest) */   /* FIXED v1: one drive for every song - the true-peak limiter is the only limiter; no auto loudness chasing */
 const S={on:true,style:'auto',genre:null,drive:3,locked:false,st:[],drop:0,lastAdj:0,learn:{},gr:0,lufs:null};
-try{const x=JSON.parse(localStorage.getItem(LS)||'null');if(x?.lv===246&&x.learn&&typeof x.learn==='object')S.learn=x.learn;}catch(e){}
-const save=()=>{try{localStorage.setItem(LS,JSON.stringify({lv:246,learn:S.learn}))}catch(e){}};
+try{const x=JSON.parse(localStorage.getItem(LS)||'null');if(x?.lv===247&&x.learn&&typeof x.learn==='object')S.learn=x.learn;}catch(e){}
+const save=()=>{try{localStorage.setItem(LS,JSON.stringify({lv:247,learn:S.learn}))}catch(e){}};
 const ac=()=>{try{return window.GLCTC_WS&&GLCTC_WS.ac&&GLCTC_WS.ac()}catch(e){return null}};
 let N=null;
 function build(c){
@@ -20461,7 +20463,7 @@ function setMono(){const X=ensure();if(!X)return;const f=S.on?120:10;X.hp1.frequ
 const cerM=()=>{const C=window.GLCTC_CHAKRA;return S.genre==='meditation'&&C&&C.cer?C.mood.quiet?-5:-3:0},LK=()=>cerM()?'ceremony':S.genre+(GLCTC_DRUMLEAD.led()?'':'|old');
 function startSong(genre){
  S.on=true;S.style='auto';S.genre=genre||S.genre;S.locked=false;S.st=[];S.dst=[];S.ok=0;S.next=25;S.kind=null;S.drop=0;S.dl=[];
- GLCTC_DRUMLEAD.sync(S.genre);
+ try{GLCTC_PUNCH.prep()}catch(e){}
  {const HM=(window.GLCTC_MIXHOLD||{})[S.genre];if(HM&&Number.isFinite(HM.d))DRIVE_G[S.genre]=HM.d-2.5;const L=S.learn[LK()+'|lvl4'];setDrive(Number.isFinite(L)?L+(cerM()<-3?-2:0):(DRIVE_G[S.genre]??FIXED_DRIVE)+2.5+cerM());S.clip=0;const Lc=S.learn[LK()+'|clip4'];if(Number.isFinite(Lc)&&Lc>0)setTimeout(()=>{S.clip=0;drumClip(Lc)},900)}   /* LOUD MATCH v3: start where this genre settled last time (drive + drum clip) */   /* MAX LOUD v2: old learned levels (lvl2) are dropped */S.gw=[];setMono();applyStyle();   /* LEVEL v1: start from this genre's last input gain */
 }
 function ms(a){a.getFloatTimeDomainData(N.buf);let s=0;const d=N.buf;for(let i=0;i<d.length;i++)s+=d[i]*d[i];return s/d.length}
@@ -22113,13 +22115,16 @@ function duckNode(id){const b=window.GLCTC_WSBUSFULL&&GLCTC_WSBUSFULL(id);if(!b|
   else{try{b.vol.disconnect(b.tap)}catch(e){try{b.vol.disconnect()}catch(_){}}b.vol.connect(dk);dk.connect(b.tap)}b._dk=dk;return dk}
 let lastT={};
 /* DRUMS LEAD v1: the synths, keys, instruments and vocals step aside for the length of every kick, snare and clap (snares and claps had no
-   room at all before). A few dB for a tenth of a second: you hear the drum, not the dip. */
-const ROOM={club:[-6,-5],hard:[-6.5,-5],breaks:[-5,-6],hip:[-4.5,-5.5],easy:[-3.5,-3.5]},
+   room at all before). A few dB for a tenth of a second: you hear the drum, not the dip.
+   CLEAN v1: it eases in over 12 ms like the bass duck (6 ms was an edge you could hear on held notes), is shallower, and only the first hit of
+   a fast roll makes room - dipping on every hit of a roll chopped the synths up. */
+const ROOM={club:[-3.6,-3],hard:[-3.9,-3],breaks:[-3,-3.6],hip:[-2.7,-3.3],easy:[-2.1,-2.1]},
  ROOMG=g=>/^(ambient|meditation)$/.test(g)?null:/^(lofi|deephouse|liquid|reggae|dub|rnb|amapiano|ska)$/.test(g)?ROOM.easy:/^(techno|hardhouse|hardstyle|gabber|psytrance|happyhardcore|trance|bailefunk|jerseyclub|bassline)$/.test(g)?ROOM.hard:/^(dnb|jungle|oldjungle|breaks|nuskool|dubstep|electro|garage)$/.test(g)?ROOM.breaks:/^(hiphop|eastcoast|westcoast|south|ukhiphop|trap|drill|phonk|afrobeats|reggaeton|dancehall|futurebass)$/.test(g)?ROOM.hip:ROOM.club;
 function room(t,vel,k){const g=genre(),R=g&&ROOMG(g);if(!R)return;const v=Math.min(1,vel||.9);if(v<.45)return;   /* ghost notes and soft rolls leave the music alone */
  const B=beat(),hold=Math.min(k?.09:.1,B*.2),rel=Math.max(.03,Math.min(.07,B*.13));
- for(const id of ['s101','go','ix','vox','ws']){const L='m:'+id;if(lastT[L]!=null&&Math.abs(t-lastT[L])<.03)continue;const n=duckNode(id);if(!n)continue;const P=n.gain,c=n.context;if(t<c.currentTime)continue;
-  try{P.setTargetAtTime(dbg(R[k]*v),Math.max(c.currentTime,t-.006),.006);P.setTargetAtTime(1,t+hold,rel)}catch(e){}lastT[L]=t}}
+ for(const id of ['s101','go','ix','vox','ws']){const L='m:'+id,h=lastT[L];lastT[L]=t;if(h!=null&&Math.abs(t-h)<.17)continue;const n=duckNode(id);if(!n)continue;const P=n.gain,c=n.context;if(t<c.currentTime)continue;
+  try{P.setTargetAtTime(dbg(R[k]*v),Math.max(c.currentTime,t-.008),.012);P.setTargetAtTime(1,t+hold,rel)}catch(e){}}}
+function prep(){if(genre())for(const id of ['s101','go','ix','vox','ws'])duckNode(id)}   /* the gain stages go in before the song sounds, never in the middle of a note */
 function snap(t,vel){room(t,vel,1)}
 function duck(t,vel,dur){const g=genre();if(!g)return;room(t,vel,0);const D=DUCK[dfam(g)];if(!D||!D.lee&&!D.sub)return;
  let pumping=false;try{pumping=!!(window.GLCTC_CHARACTER&&GLCTC_CHARACTER.state().pumping)}catch(e){}
@@ -22132,7 +22137,7 @@ function duck(t,vel,dur){const g=genre();if(!g)return;room(t,vel,0);const D=DUCK
   lastT[id]=t}}
 function resetDuck(){for(const id of ['lee','sub','s101','go','ix','vox','ws']){try{const b=GLCTC_WSBUSFULL(id);if(b&&b._dk){const P=b._dk.gain;P.cancelScheduledValues(0);P.setValueAtTime(1,b.c.currentTime)}}catch(e){}}lastT={}}
 let was=false;setInterval(()=>{const r=running();if(was&&!r)resetDuck();was=r},400);
-window.GLCTC_PUNCH={bal:id=>BAL.of(id),shape,bl,blLen,blVoice,snr,d9,duck,snap,resetDuck,genre,KICK,DUCK,FAM};
+window.GLCTC_PUNCH={bal:id=>BAL.of(id),shape,bl,blLen,blVoice,snr,d9,duck,snap,prep,resetDuck,genre,KICK,DUCK,FAM};
 })();
 </script>
 <script id="glctc1-v146-tone">
